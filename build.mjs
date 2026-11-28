@@ -24,12 +24,19 @@ export const PATHS = {
   pages: path.join(ROOT, 'src', 'content', 'pages'),
   cases: path.join(ROOT, 'src', 'content', 'cases'),
   dist: path.join(ROOT, 'dist'),
+  // 公開を決める前の素材（施工事例の写真など）。リポジトリには入れない（.gitignore）。
+  // 下書きを見る組み立て（PREVIEW=1）の時だけ読む。公開を決めたら src/assets/ へ移す。
+  draftAssets: path.join(ROOT, 'drafts', 'assets'),
 };
 
 // 施工事例で使ってよい工事の種類（確認表に合わせる）。
-export const CASE_WORK_TYPES = ['外壁', '屋根', '水回り', '内装', 'フルリノベ', '外構', '防水'];
+export const CASE_WORK_TYPES = ['外壁', '屋根', '水回り', '内装', 'フルリノベ', '外構', '防水', '窓'];
 
+// 置き場の URL の最後の受け皿。ふだんは site.config.json の siteUrl（1か所）で決める。
 export const DEFAULT_SITE_URL = 'https://sumai-shuri-note.pages.dev/';
+
+// 下書きを見るための組み立て（PREVIEW=1）。本番の組み立てでは使わない。
+export const PREVIEW_DIST = 'dist-preview';
 
 // 記事の型（二択）。この見出しが、この順で必ず要る。
 export const REQUIRED_HEADINGS = ['自分でやるなら、この道具', '頼むなら、ここ', '現場の一言'];
@@ -62,6 +69,25 @@ export function normalizeSiteUrl(raw) {
     throw new Error(`SITE_URL が URL になっていません: ${v}`);
   }
   return v.endsWith('/') ? v : v + '/';
+}
+
+// 正規の URL を決める順：環境変数 SITE_URL → site.config.json の siteUrl → 既定。
+// 独自の置き場へ移す時は、site.config.json の siteUrl の1行だけを書き換える。
+export function resolveSiteUrl(config, raw) {
+  const fromEnv = raw && String(raw).trim();
+  return normalizeSiteUrl(fromEnv || (config && config.siteUrl) || DEFAULT_SITE_URL);
+}
+
+// 配備の組み立て（GitHub Actions の CI か Cloudflare Pages の CF_PAGES がある時）で、
+// 環境変数 SITE_URL が site.config.json の siteUrl と違うなら止める。
+// 古い SITE_URL が配備の設定に残ったまま、設定ファイルを書き換えても URL が変わらない事を防ぐ（fail-closed）。
+export function assertSiteUrlSource(config, envValue, env = process.env) {
+  const fromEnv = envValue && String(envValue).trim();
+  if (!fromEnv || !(env.CI || env.CF_PAGES)) return;
+  const want = normalizeSiteUrl((config && config.siteUrl) || DEFAULT_SITE_URL);
+  if (normalizeSiteUrl(fromEnv) !== want) {
+    throw new Error(`配備の環境変数 SITE_URL（${fromEnv}）が site.config.json の siteUrl（${want}）と違います。正規の URL は site.config.json の1か所で決めます。配備の設定から SITE_URL を消すか、同じ値にしてください`);
+  }
 }
 
 export function isIsoDate(s) {
@@ -142,7 +168,7 @@ export function renderLink(slug, links, config) {
   if (!entry) throw new Error(`links.json に無い札です: [[link:${slug}]]`);
   const label = escapeHtml(entry.label);
   if (entry.url) {
-    return `<a href="${escapeHtml(entry.url)}" rel="sponsored nofollow noopener" target="_blank">${label}</a><small class="ad-mark">［広告］</small>${entry.pixel ? `<img src="${escapeHtml(entry.pixel)}" width="1" height="1" alt="" class="ad-px">` : ''}`;
+    return `<a href="${escapeHtml(entry.url)}" rel="sponsored nofollow noopener" target="_blank" data-ev="ad_click">${label}</a><small class="ad-mark">［広告］</small>${entry.pixel ? `<img src="${escapeHtml(entry.pixel)}" width="1" height="1" alt="" class="ad-px">` : ''}`;
   }
   return `<span class="link-pending" data-link="${escapeHtml(slug)}">${label}<small>${escapeHtml(config.linkPendingText)}</small></span>`;
 }
@@ -170,23 +196,66 @@ export function renderSiteUrl(p, siteUrl) {
 }
 
 
-// [[desk:general]] / [[desk:pest]] → 地域の相談窓口（運営元の施工チーム）。対象地域だけを書き、運営元との関係を明示する。
+// 名前を出してよい所の印。運営会社と相談先の名前は、この印の中と、運営者情報・個人情報のページにだけ書く。
+export function nameOk(text) {
+  return `<span class="name-ok">${escapeHtml(text)}</span>`;
+}
+
+// 相談フォームの URL。HP製作チームのフォームが決まるまでは site.config.json の localDesk.formUrl を空にしておく
+// （空の間は LINE だけを出す）。決まったら、その1行を書き換えるだけで全ページが切り替わる。
+// 流入元の印（src など）と、どのページから来たか（page）を付ける。個人の情報は付けない。
+export function buildFormUrl(d, pagePath) {
+  if (!d || !d.formUrl) return '';
+  if (!/^https:\/\//.test(d.formUrl)) throw new Error('localDesk.formUrl は https で始めてください');
+  const u = new URL(d.formUrl);
+  for (const [k, v] of Object.entries(d.formParams || {})) u.searchParams.set(k, String(v));
+  u.searchParams.set('page', '/' + String(pagePath || '').replace(/^\/+/, ''));
+  return u.toString();
+}
+
+// [[desk:general]] / [[desk:pest]] → 自社の相談の案内（地域の選択つき）。
+// 地域を選ぶと、自社の対象なら相談の入口（LINE・フォーム）を、対象の外なら比較表への案内だけを出す。
+// 選ぶ前は、どちらも出さない（2026-11-28 代表：公式LINEへの直行と、対象の外からの流入を防ぐ）。
 let siteUrlForDesk = '';
+let deskCtx = { pagePath: '', hasCompare: false, count: 0 };
 export function renderDesk(kind, config) {
   const d = config.localDesk;
   if (!d || !d.url) throw new Error('site.config.json に localDesk.url がありません');
   const k = d[kind];
   if (!k) throw new Error(`[[desk:${kind}]] は general か pest です`);
   if (!/^https:\/\//.test(d.url)) throw new Error('localDesk.url は https で始めてください');
-  return `<aside class="local-desk"><p class="local-desk-title"><strong>${escapeHtml(d.offerTitle)}</strong></p>`
-    + `<p class="local-desk-area">${escapeHtml(k.area)}の方（${escapeHtml(k.areaNote)}）</p>`
-    + `<p>${escapeHtml(d.offer)}</p><p>${escapeHtml(d.who)}がお答えします。記事を書いている編集部と同じ運営元です。</p>`
-    + `<p><a class="local-desk-button" href="${escapeHtml(d.url)}" rel="noopener" target="_blank">${escapeHtml(d.button)}</a></p>`
-    + `<p class="local-desk-reply">${escapeHtml(d.reply)}</p>`
-    + (d.nearArea ? `<p class="local-desk-near"><strong>${escapeHtml(d.nearArea)}</strong>：${escapeHtml(d.nearLine)}</p>` : '')
+  const regions = (d.regions && d.regions[kind]) || [];
+  if (!regions.length) throw new Error(`site.config.json の localDesk.regions.${kind} がありません`);
+  if (!d.regionWait) throw new Error('site.config.json に localDesk.regionWait がありません');
+  deskCtx.count += 1;
+  const idAttr = deskCtx.count === 1 ? ' id="consult"' : '';
+  const formUrl = buildFormUrl(d, deskCtx.pagePath);
+  const cta = formUrl
+    ? `<a class="local-desk-button is-form" href="${escapeHtml(formUrl)}" rel="noopener" target="_blank" data-ev="consult_form">${escapeHtml(d.formButton)}</a>`
+      + `<a class="desk-line" href="${escapeHtml(d.url)}" rel="noopener" target="_blank" data-ev="consult_line">${escapeHtml(d.lineButtonSub)}</a>`
+    : `<a class="local-desk-button" href="${escapeHtml(d.url)}" rel="noopener" target="_blank" data-ev="consult_line">${escapeHtml(d.button)}</a>`;
+  const brand = d.brand ? `<p class="desk-brand">相談先：${nameOk(d.brand)}。${escapeHtml(d.who)}です。</p>` : `<p>${escapeHtml(d.who)}がお答えします。</p>`;
+  // 地域の選択は radio と label。JavaScript が無くても、選んだ地域に合わせて案内が切り替わる（CSS の :checked）。
+  // 自社の対象の地域を選んだ時だけ、LINE・フォームの入口（desk-own）が出る。選ぶ前は入口を出さない。
+  const group = `rg-${kind}-${deskCtx.count}`;
+  for (const r of regions) {
+    if (!/^[a-z0-9-]+$/.test(String(r.key))) throw new Error(`localDesk.regions.${kind} の key は英小文字・数字・ハイフンだけにしてください`);
+  }
+  const buttons = regions.map((r) => `<input type="radio" class="rg-in" name="${group}" id="${group}-${escapeHtml(r.key)}" value="${escapeHtml(r.key)}" data-own="${r.own ? '1' : '0'}"><label for="${group}-${escapeHtml(r.key)}">${escapeHtml(r.label)}</label>`).join('');
+  const outLink = deskCtx.hasCompare
+    ? `<a href="#compare" data-ev="to_compare">${escapeHtml(d.toCompare)}</a>`
+    : `<a href="${escapeHtml(siteUrlForDesk)}#sec-articles">${escapeHtml(d.toArticles)}</a>`;
+  return `<aside class="local-desk"${idAttr} data-desk="${escapeHtml(kind)}"><p class="local-desk-title"><strong>${escapeHtml(d.offerTitle)}</strong></p>`
+    + `<div class="rg"><p class="rg-q">${escapeHtml(d.regionQuestion)}</p><p class="rg-btns">${buttons}</p></div>`
+    + `<p class="desk-wait">${escapeHtml(d.regionWait)}</p>`
+    + `<div class="desk-own"><p class="local-desk-area">${escapeHtml(k.area)}の方（${escapeHtml(k.areaNote)}）</p>`
+    + `<p>${escapeHtml(d.offer)}</p>${brand}`
+    + `<p class="desk-cta">${cta}</p>`
+    + (d.reply ? `<p class="local-desk-reply">${escapeHtml(d.reply)}</p>` : '')
+    + (d.nearArea && kind === 'general' ? `<p class="local-desk-near"><strong>${escapeHtml(d.nearArea)}</strong>：${escapeHtml(d.nearLine)}</p>` : '')
     + renderDeskExtras(d, siteUrlForDesk)
-    + `<p class="local-desk-monitor">${escapeHtml(d.monitor)}</p>`
-    + `<p class="local-desk-outside">${escapeHtml(d.outside)}</p></aside>`;
+    + `<p class="local-desk-monitor">${escapeHtml(d.monitor)}</p></div>`
+    + `<p class="local-desk-outside desk-out">${escapeHtml(k.outside || d.outside)} ${outLink}</p></aside>`;
 }
 
 function renderDeskExtras(d, siteUrl) {
@@ -224,19 +293,23 @@ export function renderOutside(cluster, links, config) {
     const rows = cmp.map((s, i) => {
       const e = links[s]; const c = e.compare;
       const px = e.pixel ? `<img src="${escapeHtml(e.pixel)}" width="1" height="1" alt="" class="ad-px">` : '';
-      return `<tr${i === 0 ? ' class="oc-top"' : ''}><th scope="row">${escapeHtml(c.name)}<small class="ad-mark">［広告］</small></th><td data-l="受付">${escapeHtml(c.speed)}</td><td data-l="無料の範囲">${escapeHtml(c.free)}</td><td data-l="保証">${escapeHtml(c.warranty)}</td><td><a class="oc-btn" href="${escapeHtml(e.url)}" rel="sponsored nofollow noopener" target="_blank">${escapeHtml(c.cta)}</a>${px}</td></tr>`;
+      return `<tr${i === 0 ? ' class="oc-top"' : ''}><th scope="row">${escapeHtml(c.name)}<small class="ad-mark">［広告］</small></th><td data-l="受付">${escapeHtml(c.speed)}</td><td data-l="無料の範囲">${escapeHtml(c.free)}</td><td data-l="保証">${escapeHtml(c.warranty)}</td><td><a class="oc-btn" href="${escapeHtml(e.url)}" rel="sponsored nofollow noopener" target="_blank" data-ev="ad_click">${escapeHtml(c.cta)}</a>${px}</td></tr>`;
     }).join('');
     table = `<table class="oc-table"><thead><tr><th>サービス</th><th>受付</th><th>無料の範囲</th><th>保証</th><th></th></tr></thead><tbody>${rows}</tbody></table><p class="small">${escapeHtml(o.tableNote || '')}</p>`;
   }
   const items = rest.map((slug) => `<li>${renderLink(slug, links, config)}</li>`).join('');
-  return `<aside class="outside-compare"><h2>${escapeHtml(o.title)}</h2><p>${escapeHtml(o.lead)}</p>${nudge}${table}${items ? `<ul>${items}</ul>` : ''}</aside>`;
+  if (!table && !items) return '';
+  return `<aside class="outside-compare" id="compare"><h2>${escapeHtml(o.title)}</h2><p>${escapeHtml(o.lead)}</p>${nudge}${table}${items ? `<ul>${items}</ul>` : ''}</aside>`;
 }
 
 const ICON_DIR = path.join(ROOT, 'node_modules', 'lucide-static', 'icons');
 function icon(name) { const f = path.join(ICON_DIR, `${name}.svg`); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').replace('<svg', '<svg class="ui-ic" aria-hidden="true"') : ''; }
 // [[steps]] 相談の流れ（3段）・[[pricecards]] 費用の目安カード
-export function renderSteps() {
-  const st = [['camera', '写真を撮る', '困っている所を、スマホで2〜3枚'], ['message-circle', 'LINEで送る', '地域と困りごとを一言そえて'], ['clipboard-check', '目安と応急処置が届く', '費用の幅と、今すぐできる事を無料で']];
+export function renderSteps(config) {
+  // フォームが決まるまでは LINE だけの案内にする（無い入口を案内しない）。
+  const hasForm = Boolean(config && config.localDesk && config.localDesk.formUrl);
+  const send = hasForm ? ['message-circle', 'フォームかLINEで送る', '地域と困りごとを一言そえて。電話の折り返しも選べます'] : ['message-circle', 'LINEで送る', '地域と困りごとを一言そえて'];
+  const st = [['camera', '写真を撮る', '困っている所を、スマホで2〜3枚'], send, ['clipboard-check', '目安と応急処置が届く', '費用の幅と、今すぐできる事を無料で']];
   return `<ol class="ui-steps">${st.map(([ic, h, p], i) => `<li><span class="ui-num">${i + 1}</span>${icon(ic)}<strong>${h}</strong><span>${p}</span></li>`).join('')}</ol>`;
 }
 export function renderPriceCards(config, siteUrl) {
@@ -251,13 +324,14 @@ export function renderTrust(config) {
   return `<aside class="trust-box"><h2>${escapeHtml(t.title)}</h2><ul>${t.items.map((i) => `<li>${escapeHtml(i)}</li>`).join('')}</ul></aside>`;
 }
 
-export function renderPlaceholders(html, links, config, siteUrl) {
+export function renderPlaceholders(html, links, config, siteUrl, ctx = {}) {
   siteUrlForDesk = siteUrl;
+  deskCtx = { pagePath: ctx.pagePath || '', hasCompare: Boolean(ctx.hasCompare), count: ctx.deskCount || 0 };
   let out = html;
   // 段落に写真の札だけがある時は、段落ごと差し替える。
   out = out.replace(/<p>\s*\[\[photo:([^\]]*)\]\]\s*<\/p>/g, (_, spec) => renderPhoto(spec));
   out = out.replace(/\[\[photo:([^\]]*)\]\]/g, (_, spec) => renderPhoto(spec));
-  out = out.replace(/<p>\s*\[\[steps\]\]\s*<\/p>/g, () => renderSteps());
+  out = out.replace(/<p>\s*\[\[steps\]\]\s*<\/p>/g, () => renderSteps(config));
   out = out.replace(/<p>\s*\[\[pricecards\]\]\s*<\/p>/g, () => renderPriceCards(config, siteUrl));
   out = out.replace(/<p>\s*\[\[desk:([a-z]+)\]\]\s*<\/p>/g, (_, k) => renderDesk(k, config));
   out = out.replace(/\[\[desk:([a-z]+)\]\]/g, (_, k) => renderDesk(k, config));
@@ -287,11 +361,15 @@ export function validateFaq(faq, where) {
 
 function readMarkdown(file) {
   const raw = fs.readFileSync(file, 'utf8');
+  // 「名前を書いてよい印」はビルドだけが付ける。原稿に手で書いた印は通さない。
+  if (raw.includes('name-ok')) {
+    throw new Error(`${path.relative(PATHS.root, file)}: 原稿に name-ok の印は書けません（印はビルドが付けます）`);
+  }
   const { data, content } = matter(raw);
   return { data, content, file };
 }
 
-export function loadArticles(dir = PATHS.articles) {
+export function loadArticles(dir = PATHS.articles, { includeDrafts = false } = {}) {
   if (!fs.existsSync(dir)) return [];
   const files = fs.readdirSync(dir).filter((f) => f.endsWith('.md')).sort();
   const articles = [];
@@ -299,7 +377,8 @@ export function loadArticles(dir = PATHS.articles) {
   for (const f of files) {
     const { data, content, file } = readMarkdown(path.join(dir, f));
     const where = path.relative(PATHS.root, file);
-    if (data.draft === true) continue;
+    const isDraft = data.draft === true;
+    if (isDraft && !includeDrafts) continue;
     for (const k of ['title', 'description', 'date', 'cluster']) {
       if (!data[k]) throw new Error(`${where}: front matter に ${k} がありません`);
     }
@@ -324,6 +403,9 @@ export function loadArticles(dir = PATHS.articles) {
       body: content,
       sourceFile: where,
       urlPath: `articles/${slug}/`,
+      draft: isDraft,
+      // 対になる施工事例（cases/ の slug）。両方が公開されている時だけ、互いにリンクする。
+      pairCase: data.pairCase ? String(data.pairCase) : '',
     });
   }
   // 新しい順（更新日 → 公開日 → slug）
@@ -342,7 +424,7 @@ export function loadPage(name, dir = PATHS.pages) {
   validateFaq(data.faq, where);
   const updated = data.updated ? toIsoDate(data.updated) : null;
   if (updated && !isIsoDate(updated)) throw new Error(`${where}: updated は YYYY-MM-DD で書いてください`);
-  return { name, title: String(data.title), description: String(data.description), updated, faq: data.faq, body: content };
+  return { name, title: String(data.title), description: String(data.description), updated, faq: data.faq, body: content, draft: data.draft === true };
 }
 
 // 本文に本物の写真（[[photo:…|assets/…]]）が1枚でもあるか。準備中の枠だけなら false。
@@ -350,10 +432,15 @@ export function hasRealPhoto(markdown) {
   return /\[\[photo:[^\]]*\|\s*assets\//.test(String(markdown));
 }
 
+// 本文の写真の置き場（assets/…）を全部取り出す。
+export function photoRefs(markdown) {
+  return [...String(markdown).matchAll(/\[\[photo:[^\]|]*\|\s*(assets\/[A-Za-z0-9_./-]+)\s*\]\]/g)].map((m) => m[1]);
+}
+
 // 施工事例の読み込み。
 // 原則（文字だけの紙芝居は出さない）: ready:true かつ本物の写真が1枚以上ある物だけを公開する。
 // どちらか欠ける物は「準備中」として外す（サイト全体のビルドは止めない＝fail-closed で非公開側に倒す）。
-export function loadCases(dir = PATHS.cases, { log = () => {} } = {}) {
+export function loadCases(dir = PATHS.cases, { log = () => {}, includeDrafts = false } = {}) {
   if (!fs.existsSync(dir)) return [];
   const files = fs.readdirSync(dir).filter((f) => f.endsWith('.md')).sort();
   const cases = [];
@@ -375,13 +462,24 @@ export function loadCases(dir = PATHS.cases, { log = () => {} } = {}) {
     const updated = toIsoDate(data.updated);
     if (!isIsoDate(updated)) throw new Error(`${where}: updated は YYYY-MM-DD で書いてください`);
     if (data.faq != null) validateFaq(data.faq, where);
+    // 確認待ちの項目（施工した人に確かめる事）。残っている間は公開できない。
+    const checks = data.checks == null ? [] : data.checks;
+    if (!Array.isArray(checks) || checks.some((c) => typeof c !== 'string' || !c.trim())) {
+      throw new Error(`${where}: checks は文の並び（確認待ちの項目）で書いてください`);
+    }
     // 掲載ゲート: ready と本物の写真の両方がそろって初めて公開する。
     const ready = data.ready === true;
+    if (ready && checks.length) {
+      throw new Error(`${where}: 確認待ちの項目が ${checks.length} 件残っています。答えを原稿に反映し、checks を消してから ready: true にしてください`);
+    }
     const real = hasRealPhoto(content);
     if (!ready || !real) {
       const why = !ready ? 'ready:true がまだ' : '本物の写真がまだ';
-      log(`施工事例 ${slug}: 準備中のため非公開（${why}）`);
-      continue;
+      // 下書きを見る組み立て（PREVIEW=1）では、本物の写真がある下書きだけを「下書き」の印つきで出す。
+      if (!(includeDrafts && real)) {
+        log(`施工事例 ${slug}: 準備中のため非公開（${why}）`);
+        continue;
+      }
     }
     cases.push({
       kind: 'case',
@@ -397,6 +495,11 @@ export function loadCases(dir = PATHS.cases, { log = () => {} } = {}) {
       body: content,
       sourceFile: where,
       urlPath: `cases/${slug}/`,
+      draft: !(ready && real),
+      checks: checks.map(String),
+      photos: photoRefs(content),
+      // 対になる解説記事（articles/ の slug）。
+      pair: data.pair ? String(data.pair) : '',
     });
   }
   cases.sort((a, b) => (b.updated.localeCompare(a.updated) || a.slug.localeCompare(b.slug)));
@@ -424,7 +527,7 @@ export function splitSections(markdown) {
   return { lead, sections };
 }
 
-export function renderArticleBody(article, links, config, siteUrl) {
+export function renderArticleBody(article, links, config, siteUrl, extra = {}) {
   const { lead, sections } = splitSections(article.body);
   const names = sections.map((s) => s.heading);
   let lastIdx = -1;
@@ -435,7 +538,8 @@ export function renderArticleBody(article, links, config, siteUrl) {
     lastIdx = idx;
   }
   const leadHtml = lead.length ? `<div class="lead">${marked.parser(lead)}</div>` : '';
-  let out = leadHtml;
+  const outside = renderOutside(article.cluster, links, config);
+  let out = leadHtml + (extra.pairHtml || '');
   for (const s of sections) {
     const meta = SECTION_CLASS[s.heading];
     const inner = marked.parser(s.tokens);
@@ -447,9 +551,14 @@ export function renderArticleBody(article, links, config, siteUrl) {
   }
   out += `<p class="price-note">${escapeHtml(config.priceNote)}</p>`;
   out += renderFaq(article.faq);
-  out += renderOutside(article.cluster, links, config);
+  out += outside;
   out += renderTrust(config);
-  return renderPlaceholders(out, links, config, siteUrl);
+  return renderPlaceholders(out, links, config, siteUrl, { pagePath: article.urlPath, hasCompare: Boolean(outside) });
+}
+
+// 解説記事と施工事例を、対で結ぶ一行。相手が公開されている時だけ出す。
+export function renderPairLink(label, title, href) {
+  return `<p class="pair-link">${escapeHtml(label)}：<a href="${escapeHtml(href)}">${escapeHtml(title)}</a></p>`;
 }
 
 export function renderFaq(faq) {
@@ -482,7 +591,7 @@ export function renderLayout({ config, siteUrl, page }) {
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
     `<title>${title}</title>`,
     `<meta name="description" content="${escapeHtml(page.description)}">`,
-    page.noindex ? '<meta name="robots" content="noindex">' : '',
+    page.noindex || page.draft ? '<meta name="robots" content="noindex">' : '',
     `<link rel="canonical" href="${escapeHtml(canonical)}">`,
     `<link rel="alternate" type="application/rss+xml" title="${escapeHtml(config.siteName)}" href="${siteUrl}feed.xml">`,
     `<link rel="stylesheet" href="${siteUrl}assets/style.css">`,
@@ -515,6 +624,7 @@ ${head}
 </head>
 <body>
 <p class="pr-banner">${escapeHtml(config.prBanner)}</p>
+${page.draft ? `<div class="draft-banner"><p>下書き（未公開・要確認）：このページはまだ公開していません。</p>${(page.checks || []).length ? `<p>確認待ち ${page.checks.length} 件：</p><ul>${page.checks.map((c) => `<li>${escapeHtml(c)}</li>`).join('')}</ul>` : ''}</div>` : ''}
 <header class="site-header">
 <a class="brand" href="${siteUrl}">${escapeHtml(config.siteName)}</a>
 <nav><a href="${siteUrl}">記事一覧</a>${config.showCasesNav ? `<a href="${siteUrl}cases/">施工事例</a>` : ''}<a href="${aboutUrl}">編集部について</a><a href="${siteUrl}feed.xml">RSS</a></nav>
@@ -526,17 +636,48 @@ ${h1}
 ${page.bodyHtml}
 </article>
 </main>
-${config.localDesk && config.localDesk.url ? `<a class="sticky-line" href="${escapeHtml(config.localDesk.url)}" rel="noopener" target="_blank">${escapeHtml(config.localDesk.button)}</a>` : ''}
+${renderSticky(config, siteUrl, page)}
 <footer class="site-footer">
 <div class="author-box">著者：<a href="${aboutUrl}">${escapeHtml(config.author.line)}</a>。配管・内装・外壁・害獣駆除の現場で働く施工チームが書いています。</div>
 <p>${escapeHtml(config.prBanner)}。${escapeHtml(config.priceNote)}</p>
+${renderOperatorLine(config, siteUrl)}
 ${(config.sameAs||[]).length ? `<p>${config.sameAs.map((u) => `<a href="${escapeHtml(u)}" rel="me noopener" target="_blank">${u.includes("tiktok") ? "TikTok" : "YouTube"}</a>`).join(' ')}</p>` : ''}
 <p>© ${escapeHtml(config.siteName)}</p>
 </footer>
+${PAGE_SCRIPT}
 </body>
 </html>
 `;
 }
+
+// 追従ボタン：そのページの相談の枠へ飛ぶ。枠が無いページ（編集部・404 など）はトップの枠へ。
+export function renderSticky(config, siteUrl, page) {
+  const d = config.localDesk;
+  if (!d || !d.url) return '';
+  const href = page.bodyHtml && page.bodyHtml.includes('id="consult"') ? '#consult' : `${siteUrl}#consult`;
+  return `<a class="sticky-line" href="${escapeHtml(href)}" data-ev="sticky_cta">${escapeHtml(d.stickyLabel || d.button)}</a>`;
+}
+
+// 脚の運営者の一行（運営者情報）。名前は name-ok の印の中にだけ書く。
+export function renderOperatorLine(config, siteUrl) {
+  const op = config.operator;
+  if (!op || !op.name) return '';
+  const desk = config.localDesk && config.localDesk.brand ? `（相談の窓口：${nameOk(config.localDesk.brandShort || config.localDesk.brand)}）` : '';
+  const privacy = config.showPrivacy ? `／<a href="${siteUrl}privacy/">個人情報と外部送信について</a>` : '';
+  return `<p class="operator-line">運営：<a href="${siteUrl}${config.author.path}#operator">${nameOk(op.name)}</a>${desk}${privacy}</p>`;
+}
+
+// 地域の選択と、クリックの計測（GA4 の番号がある時だけ送る）。保存は読む人の端末の中だけ。
+// 保存できない端末や JavaScript が無い時も、地域の選択は CSS（:checked）で動く。覚えないだけ。
+export const PAGE_SCRIPT = `<script>(function(){var d=document,h=d.documentElement,K='sn-region-';h.className+=' js';
+function ev(n,p){try{if(typeof gtag==='function')gtag('event',n,p)}catch(e){}}
+function get(k){try{return localStorage.getItem(K+k)}catch(e){return null}}
+function put(k,v){try{localStorage.setItem(K+k,v)}catch(e){}}
+function apply(desk,inp){var own=inp.getAttribute('data-own')==='1';desk.setAttribute('data-sel',own?'own':'out');if(desk.id==='consult')h.setAttribute('data-region',own?'own':'out')}
+[].forEach.call(d.querySelectorAll('.local-desk[data-desk]'),function(desk){var v=get(desk.getAttribute('data-desk'));if(!v||!/^[a-z0-9-]+$/.test(v))return;var inp=desk.querySelector('.rg-in[value="'+v+'"]');if(inp){inp.checked=true;apply(desk,inp)}});
+d.addEventListener('change',function(e){var t=e.target;if(!t||!t.classList||!t.classList.contains('rg-in'))return;var desk=t.closest('.local-desk');if(!desk)return;put(desk.getAttribute('data-desk'),t.value);apply(desk,t);ev('region_select',{region:t.value})});
+d.addEventListener('click',function(e){var t=e.target&&e.target.closest?e.target.closest('[data-ev]'):null;if(t)ev(t.getAttribute('data-ev'),{page_path:location.pathname})});
+var s=d.querySelector('.sticky-line'),c=d.getElementById('consult');if(s&&c&&'IntersectionObserver' in window)new IntersectionObserver(function(es){es.forEach(function(e){s.classList.toggle('is-hidden',e.isIntersecting)})}).observe(c);})();</script>`;
 
 function ga4Snippet(id) {
   const safe = escapeHtml(id);
@@ -554,9 +695,11 @@ function publisher(config, siteUrl) {
   return { '@type': 'Organization', name: config.siteName, url: siteUrl, ...(config.sameAs && config.sameAs.length ? { sameAs: config.sameAs } : {}) };
 }
 
-export function buildArticlePage(article, { config, links, siteUrl }) {
+export function buildArticlePage(article, { config, links, siteUrl, cases = [] }) {
   const canonical = siteUrl + article.urlPath;
-  const bodyHtml = renderArticleBody(article, links, config, siteUrl);
+  const pc = article.pairCase ? cases.find((c) => c.slug === article.pairCase) : null;
+  const pairHtml = pc ? renderPairLink('この解説と対になる施工事例', pc.title, siteUrl + pc.urlPath) : '';
+  const bodyHtml = renderArticleBody(article, links, config, siteUrl, { pairHtml });
   const articleLd = {
     '@context': 'https://schema.org',
     '@type': 'Article',
@@ -587,6 +730,7 @@ export function buildArticlePage(article, { config, links, siteUrl }) {
     updated: article.updated,
     urlPath: article.urlPath,
     bodyHtml,
+    draft: article.draft,
     jsonLd: [articleLd, faqJsonLd(article.faq), breadcrumb],
   };
   const html = renderLayout({ config, siteUrl, page });
@@ -605,7 +749,7 @@ export function renderArticleList(articles, siteUrl) {
 }
 
 export function buildHomePage(pageSrc, articles, { config, links, siteUrl, siteUpdated, cases = [] }) {
-  const intro = renderPlaceholders(marked.parse(pageSrc.body), links, config, siteUrl);
+  const intro = renderPlaceholders(marked.parse(pageSrc.body), links, config, siteUrl, { pagePath: '' });
   const casesSection = cases.length
     ? `<section id="sec-cases"><h2>施工事例</h2>${renderCaseList(cases, siteUrl)}<p class="more-link"><a href="${siteUrl}cases/">施工事例の一覧を見る →</a></p></section>`
     : '';
@@ -625,14 +769,14 @@ export function buildHomePage(pageSrc, articles, { config, links, siteUrl, siteU
 
 export function buildAreaPage(pageSrc, slug, { config, links, siteUrl, siteUpdated }) {
   const urlPath = `area/${slug}/`;
-  const bodyHtml = `${renderPlaceholders(marked.parse(pageSrc.body), links, config, siteUrl)}${renderFaq(pageSrc.faq)}${renderTrust(config)}`;
+  const bodyHtml = `${renderPlaceholders(marked.parse(pageSrc.body), links, config, siteUrl, { pagePath: urlPath })}${renderFaq(pageSrc.faq)}${renderTrust(config)}`;
   const ld = { '@context': 'https://schema.org', '@type': 'WebPage', name: pageSrc.title, description: pageSrc.description, url: siteUrl + urlPath, inLanguage: 'ja', publisher: publisher(config, siteUrl) };
-  const page = { kind: 'area', title: pageSrc.title, description: pageSrc.description, updated: pageSrc.updated || siteUpdated, urlPath, bodyHtml, jsonLd: [ld, faqJsonLd(pageSrc.faq)] };
+  const page = { kind: 'area', title: pageSrc.title, description: pageSrc.description, updated: pageSrc.updated || siteUpdated, urlPath, bodyHtml, draft: pageSrc.draft, jsonLd: [ld, faqJsonLd(pageSrc.faq)] };
   return { html: renderLayout({ config, siteUrl, page }), outFile: path.join('area', slug, 'index.html'), urlPath, updated: page.updated };
 }
 
 export function buildAboutPage(pageSrc, { config, links, siteUrl, siteUpdated }) {
-  const bodyHtml = `${renderPlaceholders(marked.parse(pageSrc.body), links, config, siteUrl)}${renderFaq(pageSrc.faq)}`;
+  const bodyHtml = `${renderPlaceholders(marked.parse(pageSrc.body), links, config, siteUrl, { pagePath: config.author.path })}${renderFaq(pageSrc.faq)}`;
   const aboutLd = {
     '@context': 'https://schema.org',
     '@type': 'AboutPage',
@@ -647,10 +791,19 @@ export function buildAboutPage(pageSrc, { config, links, siteUrl, siteUpdated })
 }
 
 export function buildNotFoundPage(pageSrc, { config, links, siteUrl, siteUpdated }) {
-  const bodyHtml = `${renderPlaceholders(marked.parse(pageSrc.body), links, config, siteUrl)}${renderFaq(pageSrc.faq)}`;
+  const bodyHtml = `${renderPlaceholders(marked.parse(pageSrc.body), links, config, siteUrl, { pagePath: '404.html' })}${renderFaq(pageSrc.faq)}`;
   const ld = { '@context': 'https://schema.org', '@type': 'WebPage', name: pageSrc.title, url: siteUrl + '404.html', inLanguage: 'ja' };
   const page = { kind: '404', noindex: true, title: pageSrc.title, description: pageSrc.description, updated: pageSrc.updated || siteUpdated, urlPath: '404.html', bodyHtml, jsonLd: [ld, faqJsonLd(pageSrc.faq)] };
   return { html: renderLayout({ config, siteUrl, page }), outFile: '404.html' };
+}
+
+// 固定の説明ページ（個人情報と外部送信など）。相談の枠は付けない。
+export function buildPlainPage(pageSrc, slug, { config, links, siteUrl, siteUpdated }) {
+  const urlPath = `${slug}/`;
+  const bodyHtml = `${renderPlaceholders(marked.parse(pageSrc.body), links, config, siteUrl, { pagePath: urlPath })}${renderFaq(pageSrc.faq)}`;
+  const ld = { '@context': 'https://schema.org', '@type': 'WebPage', name: pageSrc.title, description: pageSrc.description, url: siteUrl + urlPath, inLanguage: 'ja', publisher: publisher(config, siteUrl) };
+  const page = { kind: 'page', title: pageSrc.title, description: pageSrc.description, updated: pageSrc.updated || siteUpdated, urlPath, bodyHtml, draft: pageSrc.draft, jsonLd: [ld, faqJsonLd(pageSrc.faq)] };
+  return { html: renderLayout({ config, siteUrl, page }), outFile: path.join(slug, 'index.html'), urlPath, updated: page.updated };
 }
 
 // 本文の最初の本物の写真の src（assets/…）を取り出す。一覧カードのサムネイルに使う。
@@ -659,16 +812,19 @@ export function firstPhotoSrc(markdown) {
   return m ? m[1] : '';
 }
 
-export function buildCasePage(caseItem, { config, links, siteUrl, siteUpdated }) {
+export function buildCasePage(caseItem, { config, links, siteUrl, siteUpdated, articles = [] }) {
   const urlPath = caseItem.urlPath;
   const canonical = siteUrl + urlPath;
   const meta = `<p class="case-meta"><span class="cluster-tag">${escapeHtml(caseItem.workType)}</span>`
     + `<span class="case-area">${escapeHtml(caseItem.area)}</span>`
     + `<span class="case-days">工期の目安：${escapeHtml(caseItem.days)}</span></p>`;
-  const bodyInner = renderPlaceholders(marked.parse(caseItem.body), links, config, siteUrl);
+  // 事例の下に、自社の相談の案内を置く（読んだ人が、そのまま相談できるように）。
+  const bodyInner = renderPlaceholders(marked.parse(caseItem.body + '\n\n[[desk:general]]\n'), links, config, siteUrl, { pagePath: urlPath });
+  const pa = caseItem.pair ? articles.find((a) => a.slug === caseItem.pair) : null;
+  const pairHtml = pa ? renderPairLink('この事例の費用と判断の解説', pa.title, siteUrl + pa.urlPath) : '';
   const faqHtml = caseItem.faq ? renderFaq(caseItem.faq) : '';
   const backLink = `<p class="case-back"><a href="${siteUrl}cases/">← 施工事例の一覧へ</a></p>`;
-  const bodyHtml = `${meta}${bodyInner}${faqHtml}${renderTrust(config)}${backLink}`;
+  const bodyHtml = `${meta}${pairHtml}${bodyInner}${faqHtml}${renderTrust(config)}${backLink}`;
   const ld = {
     '@context': 'https://schema.org',
     '@type': 'Article',
@@ -692,7 +848,7 @@ export function buildCasePage(caseItem, { config, links, siteUrl, siteUpdated })
   };
   const jsonLd = [ld, breadcrumb];
   if (caseItem.faq) jsonLd.push(faqJsonLd(caseItem.faq));
-  const page = { kind: 'case', title: caseItem.title, description: caseItem.description, updated: caseItem.updated, urlPath, bodyHtml, jsonLd };
+  const page = { kind: 'case', title: caseItem.title, description: caseItem.description, updated: caseItem.updated, urlPath, bodyHtml, draft: caseItem.draft, checks: caseItem.checks || [], jsonLd };
   return { html: renderLayout({ config, siteUrl, page }), outFile: path.join('cases', caseItem.slug, 'index.html'), urlPath, updated: caseItem.updated };
 }
 
@@ -716,7 +872,8 @@ export function buildCaseListPage(cases, { config, links, siteUrl, siteUpdated }
   const title = '施工事例';
   const description = '実際に行った住まいの修理・リフォームの事例です。施工前と施工後の写真つきで、工事の内容と工期の目安を紹介します。';
   const lead = `<div class="lead"><p>実際に行った工事を、施工前と施工後の写真つきで紹介します。見た目だけでなく、工期の目安や、現場でこだわった点もあわせて載せています。</p></div>`;
-  const bodyHtml = `${lead}<section id="sec-cases">${renderCaseList(cases, siteUrl)}</section>${renderTrust(config)}`;
+  const desk = renderPlaceholders('<p>[[desk:general]]</p>', links, config, siteUrl, { pagePath: 'cases/' });
+  const bodyHtml = `${lead}<section id="sec-cases">${renderCaseList(cases, siteUrl)}</section>${desk}${renderTrust(config)}`;
   const updated = cases[0] ? cases[0].updated : siteUpdated;
   const ld = { '@context': 'https://schema.org', '@type': 'CollectionPage', name: title, description, url: siteUrl + 'cases/', inLanguage: 'ja', publisher: publisher(config, siteUrl) };
   const page = { kind: 'cases', title, description, updated, urlPath: 'cases/', bodyHtml, jsonLd: [ld] };
@@ -776,32 +933,123 @@ function writeOut(distDir, rel, content) {
   return file;
 }
 
-// 代表判断 2026-11-03：運営者名（屋号）は編集部ページ（about）にだけ出してよい。他のページでは今まで通り禁止。
-export const OPERATOR_NAME = Buffer.from('TEEtTFVDQVRP', 'base64').toString('utf8');
-export const OPERATOR_ALLOWED = new Set(['about/index.html', 'src/content/pages/about.md']);
-const OPERATOR_ALLOWED_PAGES = OPERATOR_ALLOWED;
-function assertClean(rel, content) {
-  const checked = OPERATOR_ALLOWED_PAGES.has(rel) ? content.split(OPERATOR_NAME).join('') : content;
-  const hits = findForbidden(checked);
+// 代表判断 2026-11-28（11/03 の「会社名を伏せる」を撤廃）：
+//   運営会社の名前は、運営者情報（編集部ページ・脚の運営者の一行）と個人情報のページに書く。
+//   相談先（施工の窓口）の名前は、相談の案内に書く。
+//   記事の本文など、それ以外の所には書かない（記事を会社の宣伝にしないため）。
+// 名前を書いてよい所＝ページ丸ごと（NAME_OK_PAGES）か、<span class="name-ok"> の印の中だけ。
+export const NAME_OK_PAGES = new Set(['about/index.html', 'privacy/index.html']);
+export const NAME_OK_SOURCES = new Set(['src/content/pages/about.md', 'src/content/pages/privacy.md']);
+
+// 印の中で書いてよい名前（設定の名前の欄だけ）。印の中でも、これ以外の文は検査に残す。
+export function allowedNames(config) {
+  const d = (config && config.localDesk) || {};
+  return [config && config.operator && config.operator.name, d.brand, d.brandShort].filter(Boolean).map(String);
+}
+
+// 自分の置き場・相談フォーム・LINE の URL のホスト名（運営会社や窓口の名前を含んでよい所）。
+export function allowedHosts(config, siteUrl) {
+  const d = (config && config.localDesk) || {};
+  const out = new Set();
+  for (const u of [siteUrl, d.formUrl, d.url]) {
+    if (!u) continue;
+    try { out.add(new URL(u).host.toLowerCase()); } catch { /* URL でない値は buildFormUrl などで止まる */ }
+  }
+  return [...out];
+}
+
+export function stripNameOk(html, names = []) {
+  const ok = new Set(names.map((n) => escapeHtml(n)));
+  return String(html).replace(/<span class="name-ok">([^<]*)<\/span>/g, (m, inner) => (ok.has(inner) ? '' : inner));
+}
+
+function stripHosts(text, hosts = []) {
+  let out = String(text);
+  for (const h of hosts) out = out.replace(new RegExp(h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '');
+  return out;
+}
+
+export function assertClean(rel, content, { names = [], hosts = [] } = {}) {
+  if (NAME_OK_PAGES.has(rel)) return;
+  const hits = findForbidden(stripHosts(stripNameOk(content, names), hosts));
   if (hits.length) {
-    throw new Error(`${rel}: 出してはならない語があります（${hits.map((h) => h.sample).join(', ')}）。原稿を直してください`);
+    throw new Error(`${rel}: 名前を書いてよい所の外に、名前があります（${hits.map((h) => h.sample).join(', ')}）。原稿を直してください`);
   }
 }
 
-export function build({ siteUrl: rawSiteUrl = process.env.SITE_URL, distDir = PATHS.dist, log = () => {} } = {}) {
-  const siteUrl = normalizeSiteUrl(rawSiteUrl);
-  const config = loadConfig();
+// 出す施工事例の写真の置き場を決める。公開する事例の写真は src/assets/ に無ければ止める（fail-closed）。
+// 下書きを見る組み立ての時だけ、下書きの事例の写真を drafts/assets/ からも探す。
+export function planCaseAssets(cases, { preview = false } = {}) {
+  const plan = new Map();
+  for (const c of cases) {
+    for (const p of c.photos || []) {
+      const rel = p.replace(/^assets\//, '');
+      const inRepo = path.join(PATHS.assets, rel);
+      if (fs.existsSync(inRepo)) { plan.set(p, inRepo); continue; }
+      const inDrafts = path.join(PATHS.draftAssets, rel);
+      if (preview && c.draft && fs.existsSync(inDrafts)) { plan.set(p, inDrafts); continue; }
+      throw new Error(c.draft
+        ? `${c.sourceFile}: 下書きの写真 ${p} が drafts/${p} にも src/${p} にもありません`
+        : `${c.sourceFile}: 公開する事例の写真 ${p} が src/${p} にありません（公開を決めた写真だけを drafts/ から src/assets/ へ移します）`);
+    }
+  }
+  return plan;
+}
+
+// 下書きを見る組み立てで、写真が手元に無い下書きの事例は外す（drafts/ はリポジトリに無いため、CI などでは外れる）。
+export function selectPreviewCases(cases, { preview = false, log = () => {} } = {}) {
+  if (!preview) return cases;
+  return cases.filter((c) => {
+    if (!c.draft) return true;
+    const missing = (c.photos || []).filter((p) => {
+      const rel = p.replace(/^assets\//, '');
+      return !fs.existsSync(path.join(PATHS.assets, rel)) && !fs.existsSync(path.join(PATHS.draftAssets, rel));
+    });
+    if (missing.length) log(`施工事例 ${c.slug}: 下書きの写真が手元に無いため、下書きの組み立てから外す（${missing.join(', ')}）`);
+    return !missing.length;
+  });
+}
+
+// 素材を複製する。施工事例の写真（assets/cases/）だけは、planCaseAssets が決めた物に限る。
+function copyAssets(distDir, plan) {
+  for (const f of walk(PATHS.assets)) {
+    const rel = path.relative(PATHS.assets, f).split(path.sep).join('/');
+    if (rel.startsWith('cases/')) continue;
+    const to = path.join(distDir, 'assets', rel);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(f, to);
+  }
+  for (const [p, from] of plan) {
+    const to = path.join(distDir, p);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(from, to);
+  }
+}
+
+export function build({ siteUrl: rawSiteUrl, distDir, log = () => {}, preview = process.env.PREVIEW === '1', config: configOverride } = {}) {
+  // config を渡した時は、その値で組み立てる（検査で設定ファイルを書き換えずに確かめるため）。
+  const config = configOverride ? JSON.parse(JSON.stringify(configOverride)) : loadConfig();
+  if (rawSiteUrl === undefined) {
+    rawSiteUrl = process.env.SITE_URL;
+    assertSiteUrlSource(config, rawSiteUrl);
+  }
+  const siteUrl = resolveSiteUrl(config, rawSiteUrl);
+  if (!distDir) distDir = preview ? path.join(ROOT, PREVIEW_DIST) : PATHS.dist;
   const links = loadLinks();
-  const articles = loadArticles();
+  const articles = loadArticles(PATHS.articles, { includeDrafts: preview });
   const home = loadPage('index');
   const about = loadPage('about');
   const notFound = loadPage('404');
-  const cases = loadCases(PATHS.cases, { log });
+  const privacyFile = path.join(PATHS.pages, 'privacy.md');
+  const privacy = fs.existsSync(privacyFile) ? loadPage('privacy') : null;
+  const privacyOn = Boolean(privacy && (!privacy.draft || preview));
+  const cases = selectPreviewCases(loadCases(PATHS.cases, { log, includeDrafts: preview }), { preview, log });
   // 公開できる施工事例が1本以上ある時だけ、ナビに「施工事例」を出す。
   config.showCasesNav = cases.length > 0;
-  const dates = [...articles.map((a) => a.updated), ...cases.map((c) => c.updated), home.updated, about.updated].filter(Boolean).sort();
+  config.showPrivacy = privacyOn;
+  const dates = [...articles.filter((a) => !a.draft).map((a) => a.updated), ...cases.filter((c) => !c.draft).map((c) => c.updated), home.updated, about.updated].filter(Boolean).sort();
   const siteUpdated = dates[dates.length - 1] || '1970-01-01';
-  const ctx = { config, links, siteUrl, siteUpdated, cases };
+  const ctx = { config, links, siteUrl, siteUpdated, cases, articles };
 
   const outputs = [];
   for (const a of articles) {
@@ -812,29 +1060,38 @@ export function build({ siteUrl: rawSiteUrl = process.env.SITE_URL, distDir = PA
   outputs.push({ rel: h.outFile, content: h.html });
   const ab = buildAboutPage(about, ctx);
   outputs.push({ rel: ab.outFile, content: ab.html });
+  const plainUrls = [];
+  if (privacyOn) {
+    const pv = buildPlainPage(privacy, 'privacy', ctx);
+    outputs.push({ rel: pv.outFile, content: pv.html });
+    if (!privacy.draft) plainUrls.push({ loc: siteUrl + pv.urlPath, lastmod: pv.updated });
+  }
   const nf = buildNotFoundPage(notFound, ctx);
   outputs.push({ rel: nf.outFile, content: nf.html });
   const areaUrls = [];
-  for (const f of fs.readdirSync(PATHS.pages).filter((n) => /^area-[a-z0-9-]+\.md$/.test(n))) {
+  for (const f of fs.readdirSync(PATHS.pages).filter((n) => /^area-[a-z0-9-]+\.md$/.test(n)).sort()) {
     const slug = f.replace(/^area-/, '').replace(/\.md$/, '');
-    const r = buildAreaPage(loadPage(f.replace(/\.md$/, '')), slug, ctx);
+    const src = loadPage(f.replace(/\.md$/, ''));
+    if (src.draft && !preview) continue;
+    const r = buildAreaPage(src, slug, ctx);
     outputs.push({ rel: r.outFile, content: r.html });
-    areaUrls.push({ loc: siteUrl + r.urlPath, lastmod: r.updated });
+    if (!src.draft) areaUrls.push({ loc: siteUrl + r.urlPath, lastmod: r.updated });
   }
   const caseUrls = [];
   if (cases.length) {
     for (const c of cases) {
       const r = buildCasePage(c, ctx);
       outputs.push({ rel: r.outFile, content: r.html });
-      caseUrls.push({ loc: siteUrl + r.urlPath, lastmod: r.updated });
+      if (!c.draft) caseUrls.push({ loc: siteUrl + r.urlPath, lastmod: r.updated });
     }
     const cl = buildCaseListPage(cases, ctx);
     outputs.push({ rel: cl.outFile, content: cl.html });
     caseUrls.push({ loc: siteUrl + cl.urlPath, lastmod: cl.updated });
   }
-  outputs.push({ rel: 'sitemap.xml', content: buildSitemap(articles, { ...ctx, areaUrls, caseUrls }) });
+  const published = articles.filter((a) => !a.draft);
+  outputs.push({ rel: 'sitemap.xml', content: buildSitemap(published, { ...ctx, areaUrls, caseUrls: [...caseUrls, ...plainUrls] }) });
   outputs.push({ rel: 'robots.txt', content: buildRobots(siteUrl) });
-  outputs.push({ rel: 'feed.xml', content: buildFeed(articles, ctx) });
+  outputs.push({ rel: 'feed.xml', content: buildFeed(published, ctx) });
   outputs.push({ rel: '.nojekyll', content: '' });
   // Search Console の所有確認ファイル（中身は Google が決めた 1 行。秘密ではない）。
   for (const name of config.googleVerificationFiles || []) {
@@ -848,24 +1105,26 @@ export function build({ siteUrl: rawSiteUrl = process.env.SITE_URL, distDir = PA
   }
 
   // 全部そろってから書く（途中で失敗した時に半端な dist/ を残さない）。
-  for (const o of outputs) assertClean(o.rel, o.content);
+  const guard = { names: allowedNames(config), hosts: allowedHosts(config, siteUrl) };
+  for (const o of outputs) assertClean(o.rel, o.content, guard);
+
+  // 施工事例の写真は、出す事例が使う物だけを複製する（下書きの写真を本番に出さない）。
+  const assetPlan = planCaseAssets(cases, { preview });
 
   fs.rmSync(distDir, { recursive: true, force: true });
   fs.mkdirSync(distDir, { recursive: true });
   for (const o of outputs) writeOut(distDir, o.rel, o.content);
-  if (fs.existsSync(PATHS.assets)) {
-    fs.cpSync(PATHS.assets, path.join(distDir, 'assets'), { recursive: true });
-  }
+  copyAssets(distDir, assetPlan);
   // 複製した素材にも禁止語が無いか見る（SVG やテキストの素材のため）。
   for (const f of walk(path.join(distDir, 'assets'))) {
-    if (/\.(css|svg|txt|json|js|html|xml)$/i.test(f)) assertClean(path.relative(distDir, f), fs.readFileSync(f, 'utf8'));
+    if (/\.(css|svg|txt|json|js|html|xml)$/i.test(f)) assertClean(path.relative(distDir, f), fs.readFileSync(f, 'utf8'), guard);
   }
 
   for (const o of outputs) {
     if (o.charCount != null) log(`記事 ${o.slug}: ${o.charCount} 文字`);
   }
-  log(`siteUrl=${siteUrl} 記事 ${articles.length} 本、ファイル ${outputs.length} 個 → ${path.relative(process.cwd(), distDir) || '.'}`);
-  return { siteUrl, articles, outputs, siteUpdated };
+  log(`siteUrl=${siteUrl} 記事 ${published.length} 本${preview ? `（下書き ${articles.length - published.length} 本を含めて組み立て）` : ''}、ファイル ${outputs.length} 個 → ${path.relative(process.cwd(), distDir) || '.'}`);
+  return { siteUrl, articles, outputs, siteUpdated, preview };
 }
 
 export function walk(dir) {

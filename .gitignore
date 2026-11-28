@@ -1,2 +1,5 @@
 node_modules/
 dist/
+dist-preview/
+# 公開を決める前の素材（施工事例の写真など）。リポジトリに入れない。
+drafts/

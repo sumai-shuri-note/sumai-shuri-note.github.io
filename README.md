@@ -4,8 +4,8 @@
 Markdown の原稿を `dist/` の HTML にします。お金のかかる物は使いません。
 
 - 著者：現場のプロ編集部（配管・内装・害獣駆除の現場で働く人たち）
-- 書き方の決まり：`docs/staff/sumai_shuri_note_rules.md`（このリポジトリの中）
-- 置き場：GitHub Pages（まだ出していません。「公開する時」を見てください）
+- 書き方の決まり：編集部のページ（`src/content/pages/about.md`）の「書き方の決まり」と、下の「記事の足し方」
+- 置き場：Cloudflare Pages と GitHub Pages（下の「公開のしくみ」を見てください）
 
 ## 動かし方
 
@@ -25,8 +25,9 @@ SITE_URL=http://localhost:8787/ npm run build
 npm run serve   # http://localhost:8787/
 ```
 
-`SITE_URL` を付けない時は `https://sumai-shuri-note.pages.dev/` になります。
+`SITE_URL` を付けない時は、`site.config.json` の `siteUrl` になります（正規の URL はこの1か所で決めます）。
 ページの中のリンク・canonical・sitemap はこの URL で書き出します。
+配備の組み立て（GitHub Actions・Cloudflare Pages）で `SITE_URL` が `siteUrl` と違う時は、ビルドが止まります。
 
 ## フォルダ
 
@@ -37,10 +38,10 @@ serve.mjs                 手元で見るためのサーバー
 site.config.json          サイト名・著者・広告表記・価格の注意書き・計測の設定
 links.json                記事の中の商品・業者リンクの札（下を見る）
 lib/forbidden.mjs         出してはならない語（伏せ字で持つ）
-src/assets/style.css      見た目（10KB 以下・外部の物を読まない）
+src/assets/style.css      見た目（12KB 以下・外部の物を読まない）
+drafts/                   公開を決める前の施工事例の写真（リポジトリに入れない・.gitignore）
 src/content/articles/     記事（1本 = 1ファイル）
 src/content/pages/        固定ページ（index.md = トップ、about.md = 編集部、404.md）
-deploy/                   GitHub Pages に出す時の手順の例（まだ使わない）
 dist/                     ビルドの出力（リポジトリに入れない）
 ```
 
@@ -54,8 +55,8 @@ title: 記事の題（H1 になる）
 description: 検索結果と一覧に出る1〜2文
 date: 2026-11-01          # 公開日
 updated: 2026-11-01       # 最終更新日（直した時に変える。無ければ date と同じ）
-cluster: 窓と断熱          # 台帳（docs/staff/affiliate_keywords_v1.csv）の cluster と同じ言葉
-keywords:                 # 狙う検索語（台帳から）
+cluster: 窓と断熱          # 記事のまとまりの名前（比較表の出し分けに使う）
+keywords:                 # 狙う検索語
   - 内窓 diy
 faq:                      # 3問ちょうど。ページにも出て、FAQPage の構造化データにもなる
   - q: 質問
@@ -133,11 +134,14 @@ draft: false              # true にすると出さない（省略可）
 - FAQ（3問）と、その構造化データ（FAQPage）。記事には Article とパンくずの構造化データも
 - canonical、OGP、RSS（`feed.xml`）、`sitemap.xml`、`robots.txt`、`404.html`
 
-## 出してはならない語
+## 名前を書いてよい所
 
-運営会社と関係する会社の名前は、ページにも原稿にも出しません。語は `lib/forbidden.mjs` に伏せ字（base64）で持ち、
-ビルドと検査の両方で見ます。見つかるとビルドが止まり、ページは作られません。
-このフォルダをそのまま公開用のリポジトリに写しても、平文の会社名が残らないようにしています。
+運営会社の名前は、運営者情報（編集部ページ・脚の一行）と、個人情報と外部送信のページに書きます。
+相談の窓口の名前は、相談の案内に書きます。記事の本文など、それ以外の所には書きません。
+語は `lib/forbidden.mjs` に伏せ字（base64）で持ち、ビルドと検査の両方で見ます（全角・中点・ひらがなの書き方も見ます）。
+決まった所の外で見つかるとビルドが止まり、ページは作られません。
+名前を書いてよい印（`name-ok`）はビルドだけが付けます。原稿に手で書くとビルドが止まります。
+自分の置き場・相談フォーム・LINE の URL のホスト名は、名前を含んでいても通します。
 
 ## 計測（任意）
 
@@ -146,15 +150,18 @@ draft: false              # true にすると出さない（省略可）
 - `searchConsoleVerification`：Search Console の HTML タグ方式の値。
 - `ga4MeasurementId`：GA4 の測定 ID（`G-` で始まる物）。入れると gtag の読み込みが全ページに入ります。
 
-## 公開する時（GitHub Pages・まだやらない）
+## 公開のしくみ
 
-今はまだ出していません。組織もリポジトリも作っていません。見回り（AI）が本当の URL を後で入れます。
+`main` に入ると、検査 → ビルド → 公開が動きます。`main` へ入れるのは、代表の承認の後です。
 
-1. 担当者の票（`aff.box.github`）で GitHub の組織 `sumai-shuri-note` を作る（無料）。
-2. その組織にリポジトリ `sumai-shuri-note.github.io` を作り、このフォルダの中身（`node_modules/` と `dist/` を除く）を置く。
-3. `deploy/github-pages.yml.example` を、そのリポジトリの `.github/workflows/pages.yml` に写す。
-4. リポジトリの Settings → Pages の Source を「GitHub Actions」にする。Variables に `SITE_URL` を置く。
-5. `main` に push すると、検査 → ビルド → 公開が動く。
-6. 公開されたら、`site.config.json` の `searchConsoleVerification` を入れて Search Console に登録する。
+## 置き場の URL を変える時
 
-独自ドメインは、最初の確定報酬が入ってから（行動書 4章 G1）。その時は `SITE_URL` を新しい URL に変えるだけです。
+1. `site.config.json` の `siteUrl` を新しい URL にする（ここ1か所）。
+2. 配備の設定（Cloudflare Pages の環境変数など）に `SITE_URL` が残っていれば、消すか同じ値にする。違う値のままだとビルドが止まります。
+3. 古い URL から新しい URL への転送と、検索エンジンへの届け出（アドレスの変更）を合わせて行う。
+
+## 施工事例を公開する時
+
+1. 原稿（`src/content/cases/`）の `checks`（確認待ちの項目）を、施工した人に確かめて原稿に反映し、`checks` を消す。
+2. 使う写真を `drafts/assets/cases/` から `src/assets/cases/` へ移す。
+3. `ready: true` にする。確認待ちが残っている時や、写真が `src/assets/` に無い時は、ビルドが止まります。

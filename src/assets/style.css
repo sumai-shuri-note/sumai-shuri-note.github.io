@@ -192,3 +192,17 @@ body{padding-bottom:84px}
 .case-list{list-style:none;padding:0;margin:1rem 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}.case-card{margin:0}
 .case-card a{display:flex;flex-direction:column;height:100%;border:1px solid var(--line);border-radius:12px;overflow:hidden;text-decoration:none;color:var(--ink);background:var(--paper-2,#fafafa)}.case-card a:hover{border-color:var(--accent)}
 .case-card-img{width:100%;height:180px;object-fit:cover;display:block;background:var(--line)}.case-card-body{display:flex;flex-direction:column;gap:.35rem;padding:12px 14px}.case-card-tags{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center}.case-card-title{font-weight:700;font-size:1.02rem;line-height:1.4}.case-card-hitokoto{color:var(--muted);font-size:.9rem}
+/* 地域の選択・相談の入口・対の記事・下書き */
+.rg-q{font-weight:700}.rg-btns{display:flex;flex-wrap:wrap;gap:6px}
+.rg-in{position:absolute;opacity:0;width:1px;height:1px}.rg-btns label{padding:8px 12px;border:1px solid #1f6f43;border-radius:8px;background:#fff;color:#1f6f43;cursor:pointer}.rg-in:checked+label{background:#1f6f43;color:#fff}.rg-in:focus-visible+label{outline:2px solid #d9480f}
+.desk-own,.desk-out{display:none}.desk-out{font-weight:700;color:inherit}
+.local-desk[data-sel=own] .desk-own,.local-desk[data-sel=out] .desk-out{display:block}
+.local-desk[data-sel] .desk-wait{display:none}
+.local-desk:has(.rg-in[data-own="1"]:checked) .desk-own{display:block}
+.local-desk:has(.rg-in[data-own="0"]:checked) .desk-out{display:block}
+.local-desk:has(.rg-in:checked) .desk-wait{display:none}
+.desk-line{display:inline-block;margin:8px 0 0 12px}
+html[data-region=own] .outside-compare{font-size:.88em}html[data-region=out] .outside-compare{outline:3px solid #d9480f}
+.pair-link{border-left:4px solid #1f6f43;padding:6px 10px}
+.draft-banner{margin:0;padding:.5rem 1rem;background:#ffe3e3;color:#7a0000;font-weight:700;text-align:center}.draft-banner p{margin:0}.draft-banner ul{text-align:left;font-weight:400;max-width:40rem;margin:.3rem auto}.sticky-line.is-hidden{display:none}
+.local-desk-button.is-form,.sticky-line{background:#1f6f43}
