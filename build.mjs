@@ -214,7 +214,7 @@ export function renderDesk(kind, config) {
   const idAttr = deskCtx.count === 1 ? ' id="consult"' : '';
   const formUrl = buildFormUrl(d, deskCtx.pagePath);
   const cta = formUrl
-    ? `<a class="local-desk-button" href="${escapeHtml(formUrl)}" rel="noopener" target="_blank" data-ev="consult_form">${escapeHtml(d.formButton)}</a>`
+    ? `<a class="local-desk-button is-form" href="${escapeHtml(formUrl)}" rel="noopener" target="_blank" data-ev="consult_form">${escapeHtml(d.formButton)}</a>`
       + `<a class="desk-line" href="${escapeHtml(d.url)}" rel="noopener" target="_blank" data-ev="consult_line">${escapeHtml(d.lineButtonSub)}</a>`
     : `<a class="local-desk-button" href="${escapeHtml(d.url)}" rel="noopener" target="_blank" data-ev="consult_line">${escapeHtml(d.button)}</a>`;
   const brand = d.brand ? `<p class="desk-brand">相談先：${nameOk(d.brand)}（${escapeHtml(d.who)}）。記事を書いている編集部と同じ運営元です。</p>` : `<p>${escapeHtml(d.who)}がお答えします。記事を書いている編集部と同じ運営元です。</p>`;
