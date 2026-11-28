@@ -3,7 +3,6 @@ title: マンションに内窓を付ける前に。管理規約の確かめ方�
 description: マンションに内窓を付ける時に、管理規約で何を確かめるかを、国の標準管理規約をもとにまとめました。補助金の申請はだれがするか、費用の目安、江東区の施工事例も紹介します。
 date: 2026-11-28
 updated: 2026-11-28
-draft: true
 cluster: 窓と断熱
 pairCase: koto-uchimado
 keywords:

@@ -3,7 +3,6 @@ title: 和室を洋室にする工事の中身。畳から床へ替える時の�
 description: 和室を洋室にする時に何をするのか、畳とフローリングの厚みの違い、柱の見える壁、押入れの扱いをまとめました。マンションで管理規約を確かめる理由と、国の資料の費用の目安、実際の施工事例も紹介します。
 date: 2026-11-28
 updated: 2026-11-28
-draft: true
 cluster: 内装・リフォーム（和室・床・キッチン）
 pairCase: warabi-washitsu-yoshitsu
 keywords:

@@ -3,7 +3,6 @@ title: お風呂をユニットバスにする前に、床下の土台を確か�
 description: タイルのお風呂をユニットバスにする時に、床下の土台と配管を確かめる理由をまとめました。国の資料の費用の目安、工事の日数の例、中古の家を買う前の建物状況調査、実際の施工事例も紹介します。
 date: 2026-11-28
 updated: 2026-11-28
-draft: true
 cluster: 水回りの交換（トイレ・お風呂）
 pairCase: tachikawa-yukashita
 keywords:
