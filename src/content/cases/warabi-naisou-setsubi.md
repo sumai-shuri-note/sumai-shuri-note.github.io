@@ -10,6 +10,7 @@ ready: false
 checks:
   - 洋室の天井の仕上げの材料（木目調か、織物調か）
   - この住戸を、このサイトの施工事例に載せてよいか（建物の持ち主の了承）
+  - 元請けの会社がある時は、その会社の了承
 pair: kitchen-koukan-heya-matomete
 ---
 

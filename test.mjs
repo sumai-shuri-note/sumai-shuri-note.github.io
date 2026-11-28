@@ -245,6 +245,13 @@ test('名前の検出は、全角・中点・ひらがな・空白入りの書�
   assert.equal(findForbidden(`前 ${kana[0]}・${kana.slice(1)} 後`).length, 1, '中点入り');
   const hira = words[2].replace(/[ァ-ヶ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60));
   assert.equal(findForbidden(`前 ${hira} 後`).length, 1, 'ひらがな書き');
+  assert.equal(findForbidden(`前 ${kana.replace('ー', '－')} 後`).length, 1, '長音を全角ハイフンで書いた形');
+  assert.equal(findForbidden(`前 ${kana.slice(0, 2)}<b>${kana.slice(2)}</b> 後`).length, 1, '語の途中にタグ');
+  assert.equal(findForbidden(`前 ${words[1].replace('-', '&#45;')} 後`).length, 1, '文字参照');
+  assert.equal(findForbidden(`前 ${words[0].slice(0, 4)}&shy;${words[0].slice(4)} 後`).length, 1, 'ソフトハイフン');
+  assert.equal(findForbidden(`前 ${words[0].slice(0, 3)}​${words[0].slice(3)} 後`).length, 1, 'ゼロ幅の文字');
+  assert.equal(findForbidden(`前 ${words[0].replace(/A/g, 'А').replace('O', 'О').replace('T', 'Т')} 後`).length, 1, 'キリル文字の混ぜ書き');
+  assert.equal(findForbidden('費用は30〜50万円。カーテンの丈、ロットの番号、ラベルの「インプラス」。').length, 0, 'ふつうの文は止めない');
 });
 
 test('原稿に手で書いた name-ok の印はビルドで止まる', () => {

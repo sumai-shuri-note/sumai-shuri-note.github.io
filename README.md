@@ -4,8 +4,8 @@
 Markdown の原稿を `dist/` の HTML にします。お金のかかる物は使いません。
 
 - 著者：現場のプロ編集部（配管・内装・害獣駆除の現場で働く人たち）
-- 書き方の決まり：`docs/staff/sumai_shuri_note_rules.md`（このリポジトリの中）
-- 置き場：GitHub Pages（まだ出していません。「公開する時」を見てください）
+- 書き方の決まり：編集部のページ（`src/content/pages/about.md`）の「書き方の決まり」と、下の「記事の足し方」
+- 置き場：Cloudflare Pages と GitHub Pages（下の「公開のしくみ」を見てください）
 
 ## 動かし方
 
@@ -42,7 +42,6 @@ src/assets/style.css      見た目（12KB 以下・外部の物を読まない�
 drafts/                   公開を決める前の施工事例の写真（リポジトリに入れない・.gitignore）
 src/content/articles/     記事（1本 = 1ファイル）
 src/content/pages/        固定ページ（index.md = トップ、about.md = 編集部、404.md）
-deploy/                   GitHub Pages に出す時の手順の例（まだ使わない）
 dist/                     ビルドの出力（リポジトリに入れない）
 ```
 
