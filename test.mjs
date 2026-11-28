@@ -19,6 +19,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
   NAME_OK_PAGES, NAME_OK_SOURCES, stripNameOk,
+  allowedNames, allowedHosts, assertClean, assertSiteUrlSource, loadCases, photoRefs,
   buildFormUrl, renderDesk, resolveSiteUrl, PREVIEW_DIST,
   PATHS,
   REQUIRED_HEADINGS,
@@ -177,11 +178,11 @@ test(`記事の本文は ${CHAR_MIN}〜${CHAR_MAX} 文字`, () => {
 test('dist/ の名前は、運営者情報・個人情報のページと「書いてよい印」の中だけ', () => {
   const files = walk(DIST).filter((f) => !/\.(png|jpe?g|gif|webp|ico|woff2?)$/i.test(f));
   assert.ok(files.length > 0);
+  const guard = { names: allowedNames(config), hosts: allowedHosts(config, resolveSiteUrl(config, '')) };
   for (const f of files) {
     const rel0 = path.relative(DIST, f).split(path.sep).join('/');
     if (NAME_OK_PAGES.has(rel0)) continue;
-    const hits = findForbidden(stripNameOk(read(f)));
-    assert.equal(hits.length, 0, `${rel0}: 書いてよい所の外に名前 ${hits.map((h) => h.sample).join(', ')}`);
+    assert.doesNotThrow(() => assertClean(rel0, read(f), guard), `${rel0}: 書いてよい所の外に名前`);
   }
   // 運営者情報（編集部ページ）には運営会社の名前がある。記事の本文（印の外）には無い。
   const about = read(path.join(DIST, 'about', 'index.html'));
@@ -189,13 +190,123 @@ test('dist/ の名前は、運営者情報・個人情報のページと「書�
   assert.ok(about.includes('id="operator"'), '運営者の見出しに飛べる');
 });
 
-// 設定ファイルで名前を書いてよい欄（運営会社の名前・相談の窓口の名前）。
+// 設定ファイルで名前を書いてよい欄（運営会社の名前・相談の窓口の名前・自分の置き場と相談先の URL）。
 function configWithoutNameFields(text) {
   const c = JSON.parse(text);
+  delete c.siteUrl;
   if (c.operator) delete c.operator.name;
-  if (c.localDesk) { delete c.localDesk.brand; delete c.localDesk.brandShort; }
+  if (c.localDesk) { delete c.localDesk.brand; delete c.localDesk.brandShort; delete c.localDesk.formUrl; delete c.localDesk.url; }
   return JSON.stringify(c);
 }
+
+// 本当に使う URL（運営会社のサブドメイン・窓口の本体サイト）の形を、伏せ字の語から組み立てる（原稿に平文を置かない）。
+async function realLikeUrls() {
+  const { FORBIDDEN_WORDS } = await import('./lib/forbidden.mjs');
+  const op = FORBIDDEN_WORDS[0].toLowerCase();
+  const desk = FORBIDDEN_WORDS[1].replace(/-/g, '').toLowerCase();
+  return { siteUrl: `https://note.${op}.co.jp/`, formUrl: `https://${desk}.jp/contact/`, words: FORBIDDEN_WORDS };
+}
+
+test('本当の URL（運営会社のサブドメイン・窓口の本体サイトのフォーム）にしてもビルドが通り、本文の名前は止まる', async () => {
+  const { siteUrl, formUrl, words } = await realLikeUrls();
+  const cfg = { ...config, siteUrl, localDesk: { ...config.localDesk, formUrl } };
+  const guard = { names: allowedNames(cfg), hosts: allowedHosts(cfg, siteUrl) };
+  // URL の中のホスト名は通る。
+  assert.doesNotThrow(() => assertClean('a.html', `<link rel="canonical" href="${siteUrl}a/"><a href="${formUrl}?src=sumai-note">相談</a>`, guard));
+  // 本文に書いた名前は止まる（ホスト名を外しても、語そのものは残る）。
+  for (const w of words) {
+    assert.throws(() => assertClean('a.html', `<p>${w}</p>`, guard), /名前を書いてよい所の外/);
+  }
+  // 印の中でも、決まった名前以外の文は止まる。手で書いた印は原稿で止まる（下の検査）。
+  assert.throws(() => assertClean('a.html', `<span class="name-ok">宣伝 ${words[0]}</span>`, guard), /名前を書いてよい所の外/);
+  assert.doesNotThrow(() => assertClean('a.html', stripNameOk(`<span class="name-ok">${cfg.operator.name}</span>`, guard.names), guard));
+  // 実際に組み立てる（設定ファイルは書き換えず、組み立ての関数に渡す値で確かめる）。
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gdn-real-'));
+  try {
+    const r = build({ siteUrl: '', distDir: tmp, config: cfg });
+    assert.equal(r.siteUrl, siteUrl);
+    const a = articles.find((x) => x.body.includes('[[desk:general]]'));
+    const html = read(path.join(tmp, 'articles', a.slug, 'index.html'));
+    assert.ok(html.includes(`<link rel="canonical" href="${siteUrl}articles/${a.slug}/">`), 'canonical が新しい置き場');
+    assert.ok(html.includes('data-ev="consult_form"') && html.includes(`href="${formUrl}?src=sumai-note&amp;page=%2Farticles%2F${a.slug}%2F"`), 'フォームへ src と page つきで送る');
+    assert.ok(read(path.join(tmp, 'sitemap.xml')).includes(`<loc>${siteUrl}</loc>`), 'sitemap も新しい置き場');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('名前の検出は、全角・中点・ひらがな・空白入りの書き方も見つける', async () => {
+  const { words } = await realLikeUrls();
+  const toFull = (s) => s.replace(/[A-Za-z-]/g, (ch) => (ch === '-' ? '－' : String.fromCharCode(ch.charCodeAt(0) + 0xfee0)));
+  assert.equal(findForbidden(`前 ${toFull(words[0])} 後`).length, 1, '全角の英字');
+  assert.equal(findForbidden(`前 ${toFull(words[1])} 後`).length, 1, '全角のハイフン入り');
+  assert.equal(findForbidden(`前 ${words[1].replace('-', ' ')} 後`).length, 1, '空白入り');
+  const kana = words[3];
+  assert.equal(findForbidden(`前 ${kana[0]}・${kana.slice(1)} 後`).length, 1, '中点入り');
+  const hira = words[2].replace(/[ァ-ヶ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+  assert.equal(findForbidden(`前 ${hira} 後`).length, 1, 'ひらがな書き');
+});
+
+test('原稿に手で書いた name-ok の印はビルドで止まる', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gdn-nameok-'));
+  try {
+    const src = fs.readFileSync(path.join(PATHS.articles, `${articles[0].slug}.md`), 'utf8');
+    fs.writeFileSync(path.join(dir, 'x.md'), src.replace(/\n## /, '\n<span class="name-ok">何でも</span>\n\n## '));
+    assert.throws(() => loadArticles(dir), /name-ok/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('配備の組み立てで、環境変数 SITE_URL が設定ファイルと違えば止まる', () => {
+  const want = resolveSiteUrl(config, '');
+  assert.throws(() => assertSiteUrlSource(config, 'https://old.example.test/', { CI: 'true' }), /site\.config\.json/);
+  assert.throws(() => assertSiteUrlSource(config, 'https://old.example.test/', { CF_PAGES: '1' }), /site\.config\.json/);
+  assert.doesNotThrow(() => assertSiteUrlSource(config, want, { CI: 'true' }), '同じ値なら通る');
+  assert.doesNotThrow(() => assertSiteUrlSource(config, '', { CI: 'true' }), '無ければ設定ファイルの値');
+  assert.doesNotThrow(() => assertSiteUrlSource(config, 'http://localhost:8787/', {}), '手元の確かめは上書きしてよい');
+  const wf = read(path.join(ROOT, '.github', 'workflows', 'pages.yml'));
+  assert.ok(!/^\s*SITE_URL\s*:/m.test(wf), 'GitHub の配備は SITE_URL を渡さない（設定ファイルの1か所で決める）');
+});
+
+test('施工事例の写真：本番には公開する事例の写真だけが出て、下書きの写真はリポジトリに置かない', () => {
+  const published = loadCases(PATHS.cases);
+  const used = new Set(published.flatMap((c) => photoRefs(c.body)));
+  const distCases = walk(path.join(DIST, 'assets', 'cases')).map((f) => 'assets/cases/' + path.basename(f));
+  for (const p of distCases) assert.ok(used.has(p), `${p}: 公開する事例が使っていない写真は出さない`);
+  for (const p of used) assert.ok(fs.existsSync(path.join(DIST, p)), `${p}: 公開する事例の写真は出る`);
+  for (const f of walk(path.join(PATHS.assets, 'cases'))) {
+    const p = 'assets/cases/' + path.basename(f);
+    assert.ok(used.has(p), `${p}: 公開していない事例の写真が src/assets/ にある（drafts/ に置く）`);
+  }
+  const ignore = read(path.join(ROOT, '.gitignore'));
+  assert.ok(/^drafts\/$/m.test(ignore), 'drafts/ はリポジトリに入れない');
+});
+
+test('確認待ちの項目が残った事例は、ready: true にするとビルドが止まる', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gdn-checks-'));
+  try {
+    const head = 'title: t\ndescription: d\narea: 蕨市\nworkType: 内装\ndays: 約1週間\nupdated: 2026-11-28\n';
+    fs.writeFileSync(path.join(dir, 'a.md'), `---\n${head}ready: true\nchecks:\n  - 工期を確かめる\n---\n\n[[photo:x|assets/cases/x.jpg]]\n`);
+    assert.throws(() => loadCases(dir), /確認待ち/);
+    fs.writeFileSync(path.join(dir, 'a.md'), `---\n${head}ready: false\nchecks:\n  - 工期を確かめる\n---\n\n[[photo:x|assets/cases/x.jpg]]\n`);
+    assert.equal(loadCases(dir).length, 0, '下書きは本番に出ない');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('dist/ の HTML が読む画像は、全部 dist/ の中にある', () => {
+  const siteUrl = resolveSiteUrl(config, '');
+  for (const f of htmlFiles(DIST)) {
+    const html = read(f);
+    for (const m of html.matchAll(/<img[^>]+src="([^"]+)"/g)) {
+      const src = m[1];
+      if (!src.startsWith(siteUrl)) continue; // 広告の計測画像など、外の物は見ない
+      assert.ok(fs.existsSync(path.join(DIST, src.slice(siteUrl.length))), `${path.relative(DIST, f)}: ${src} が無い`);
+    }
+  }
+});
 
 test('原稿・設定・README の名前は、決まった所（運営者情報・個人情報・設定の名前の欄）だけ', () => {
   const skip = new Set(['node_modules', 'dist', PREVIEW_DIST, '.git']);

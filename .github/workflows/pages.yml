@@ -25,9 +25,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # 正規の URL は site.config.json の siteUrl（1か所）で決める。ここで SITE_URL は渡さない。
       - run: npm run build
-        env:
-          SITE_URL: ${{ vars.SITE_URL }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

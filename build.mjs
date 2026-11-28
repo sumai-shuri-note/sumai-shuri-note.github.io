@@ -24,6 +24,9 @@ export const PATHS = {
   pages: path.join(ROOT, 'src', 'content', 'pages'),
   cases: path.join(ROOT, 'src', 'content', 'cases'),
   dist: path.join(ROOT, 'dist'),
+  // 公開を決める前の素材（施工事例の写真など）。リポジトリには入れない（.gitignore）。
+  // 下書きを見る組み立て（PREVIEW=1）の時だけ読む。公開を決めたら src/assets/ へ移す。
+  draftAssets: path.join(ROOT, 'drafts', 'assets'),
 };
 
 // 施工事例で使ってよい工事の種類（確認表に合わせる）。
@@ -73,6 +76,18 @@ export function normalizeSiteUrl(raw) {
 export function resolveSiteUrl(config, raw) {
   const fromEnv = raw && String(raw).trim();
   return normalizeSiteUrl(fromEnv || (config && config.siteUrl) || DEFAULT_SITE_URL);
+}
+
+// 配備の組み立て（GitHub Actions の CI か Cloudflare Pages の CF_PAGES がある時）で、
+// 環境変数 SITE_URL が site.config.json の siteUrl と違うなら止める。
+// 古い SITE_URL が配備の設定に残ったまま、設定ファイルを書き換えても URL が変わらない事を防ぐ（fail-closed）。
+export function assertSiteUrlSource(config, envValue, env = process.env) {
+  const fromEnv = envValue && String(envValue).trim();
+  if (!fromEnv || !(env.CI || env.CF_PAGES)) return;
+  const want = normalizeSiteUrl((config && config.siteUrl) || DEFAULT_SITE_URL);
+  if (normalizeSiteUrl(fromEnv) !== want) {
+    throw new Error(`配備の環境変数 SITE_URL（${fromEnv}）が site.config.json の siteUrl（${want}）と違います。正規の URL は site.config.json の1か所で決めます。配備の設定から SITE_URL を消すか、同じ値にしてください`);
+  }
 }
 
 export function isIsoDate(s) {
@@ -217,7 +232,7 @@ export function renderDesk(kind, config) {
     ? `<a class="local-desk-button is-form" href="${escapeHtml(formUrl)}" rel="noopener" target="_blank" data-ev="consult_form">${escapeHtml(d.formButton)}</a>`
       + `<a class="desk-line" href="${escapeHtml(d.url)}" rel="noopener" target="_blank" data-ev="consult_line">${escapeHtml(d.lineButtonSub)}</a>`
     : `<a class="local-desk-button" href="${escapeHtml(d.url)}" rel="noopener" target="_blank" data-ev="consult_line">${escapeHtml(d.button)}</a>`;
-  const brand = d.brand ? `<p class="desk-brand">相談先：${nameOk(d.brand)}（${escapeHtml(d.who)}）。記事を書いている編集部と同じ運営元です。</p>` : `<p>${escapeHtml(d.who)}がお答えします。記事を書いている編集部と同じ運営元です。</p>`;
+  const brand = d.brand ? `<p class="desk-brand">相談先：${nameOk(d.brand)}。${escapeHtml(d.who)}です。</p>` : `<p>${escapeHtml(d.who)}がお答えします。</p>`;
   const buttons = regions.map((r) => `<button type="button" data-r="${escapeHtml(r.key)}" data-own="${r.own ? '1' : '0'}" aria-pressed="false">${escapeHtml(r.label)}</button>`).join('');
   const outLink = deskCtx.hasCompare
     ? `<a href="#compare" data-ev="to_compare">${escapeHtml(d.toCompare)}</a>`
@@ -337,6 +352,10 @@ export function validateFaq(faq, where) {
 
 function readMarkdown(file) {
   const raw = fs.readFileSync(file, 'utf8');
+  // 「名前を書いてよい印」はビルドだけが付ける。原稿に手で書いた印は通さない。
+  if (raw.includes('name-ok')) {
+    throw new Error(`${path.relative(PATHS.root, file)}: 原稿に name-ok の印は書けません（印はビルドが付けます）`);
+  }
   const { data, content } = matter(raw);
   return { data, content, file };
 }
@@ -404,6 +423,11 @@ export function hasRealPhoto(markdown) {
   return /\[\[photo:[^\]]*\|\s*assets\//.test(String(markdown));
 }
 
+// 本文の写真の置き場（assets/…）を全部取り出す。
+export function photoRefs(markdown) {
+  return [...String(markdown).matchAll(/\[\[photo:[^\]|]*\|\s*(assets\/[A-Za-z0-9_./-]+)\s*\]\]/g)].map((m) => m[1]);
+}
+
 // 施工事例の読み込み。
 // 原則（文字だけの紙芝居は出さない）: ready:true かつ本物の写真が1枚以上ある物だけを公開する。
 // どちらか欠ける物は「準備中」として外す（サイト全体のビルドは止めない＝fail-closed で非公開側に倒す）。
@@ -429,8 +453,16 @@ export function loadCases(dir = PATHS.cases, { log = () => {}, includeDrafts = f
     const updated = toIsoDate(data.updated);
     if (!isIsoDate(updated)) throw new Error(`${where}: updated は YYYY-MM-DD で書いてください`);
     if (data.faq != null) validateFaq(data.faq, where);
+    // 確認待ちの項目（施工した人に確かめる事）。残っている間は公開できない。
+    const checks = data.checks == null ? [] : data.checks;
+    if (!Array.isArray(checks) || checks.some((c) => typeof c !== 'string' || !c.trim())) {
+      throw new Error(`${where}: checks は文の並び（確認待ちの項目）で書いてください`);
+    }
     // 掲載ゲート: ready と本物の写真の両方がそろって初めて公開する。
     const ready = data.ready === true;
+    if (ready && checks.length) {
+      throw new Error(`${where}: 確認待ちの項目が ${checks.length} 件残っています。答えを原稿に反映し、checks を消してから ready: true にしてください`);
+    }
     const real = hasRealPhoto(content);
     if (!ready || !real) {
       const why = !ready ? 'ready:true がまだ' : '本物の写真がまだ';
@@ -455,6 +487,8 @@ export function loadCases(dir = PATHS.cases, { log = () => {}, includeDrafts = f
       sourceFile: where,
       urlPath: `cases/${slug}/`,
       draft: !(ready && real),
+      checks: checks.map(String),
+      photos: photoRefs(content),
       // 対になる解説記事（articles/ の slug）。
       pair: data.pair ? String(data.pair) : '',
     });
@@ -581,7 +615,7 @@ ${head}
 </head>
 <body>
 <p class="pr-banner">${escapeHtml(config.prBanner)}</p>
-${page.draft ? '<p class="draft-banner">下書き（未公開・要確認）：このページはまだ公開していません。</p>' : ''}
+${page.draft ? `<div class="draft-banner"><p>下書き（未公開・要確認）：このページはまだ公開していません。</p>${(page.checks || []).length ? `<p>確認待ち ${page.checks.length} 件：</p><ul>${page.checks.map((c) => `<li>${escapeHtml(c)}</li>`).join('')}</ul>` : ''}</div>` : ''}
 <header class="site-header">
 <a class="brand" href="${siteUrl}">${escapeHtml(config.siteName)}</a>
 <nav><a href="${siteUrl}">記事一覧</a>${config.showCasesNav ? `<a href="${siteUrl}cases/">施工事例</a>` : ''}<a href="${aboutUrl}">編集部について</a><a href="${siteUrl}feed.xml">RSS</a></nav>
@@ -635,7 +669,8 @@ function apply(desk,v){var b=desk.querySelector('[data-r="'+v+'"]');if(!b)return
 [].forEach.call(d.querySelectorAll('.local-desk[data-desk]'),function(desk){var rg=desk.querySelector('.rg');if(rg)rg.hidden=false;var v=get(desk.getAttribute('data-desk'));if(v)apply(desk,v)});
 d.addEventListener('click',function(e){var t=e.target&&e.target.closest?e.target.closest('[data-r],[data-ev]'):null;if(!t)return;
 if(t.hasAttribute('data-r')){var desk=t.closest('.local-desk'),v=t.getAttribute('data-r');put(desk.getAttribute('data-desk'),v);apply(desk,v);ev('region_select',{region:v});return}
-ev(t.getAttribute('data-ev'),{page_path:location.pathname})});})();</script>`;
+ev(t.getAttribute('data-ev'),{page_path:location.pathname})});
+var s=d.querySelector('.sticky-line'),c=d.getElementById('consult');if(s&&c&&'IntersectionObserver' in window)new IntersectionObserver(function(es){es.forEach(function(e){s.classList.toggle('is-hidden',e.isIntersecting)})}).observe(c);})();</script>`;
 
 function ga4Snippet(id) {
   const safe = escapeHtml(id);
@@ -806,7 +841,7 @@ export function buildCasePage(caseItem, { config, links, siteUrl, siteUpdated, a
   };
   const jsonLd = [ld, breadcrumb];
   if (caseItem.faq) jsonLd.push(faqJsonLd(caseItem.faq));
-  const page = { kind: 'case', title: caseItem.title, description: caseItem.description, updated: caseItem.updated, urlPath, bodyHtml, draft: caseItem.draft, jsonLd };
+  const page = { kind: 'case', title: caseItem.title, description: caseItem.description, updated: caseItem.updated, urlPath, bodyHtml, draft: caseItem.draft, checks: caseItem.checks || [], jsonLd };
   return { html: renderLayout({ config, siteUrl, page }), outFile: path.join('cases', caseItem.slug, 'index.html'), urlPath, updated: caseItem.updated };
 }
 
@@ -898,19 +933,99 @@ function writeOut(distDir, rel, content) {
 // 名前を書いてよい所＝ページ丸ごと（NAME_OK_PAGES）か、<span class="name-ok"> の印の中だけ。
 export const NAME_OK_PAGES = new Set(['about/index.html', 'privacy/index.html']);
 export const NAME_OK_SOURCES = new Set(['src/content/pages/about.md', 'src/content/pages/privacy.md']);
-export function stripNameOk(html) {
-  return String(html).replace(/<span class="name-ok">[^<]*<\/span>/g, '');
+
+// 印の中で書いてよい名前（設定の名前の欄だけ）。印の中でも、これ以外の文は検査に残す。
+export function allowedNames(config) {
+  const d = (config && config.localDesk) || {};
+  return [config && config.operator && config.operator.name, d.brand, d.brandShort].filter(Boolean).map(String);
 }
-export function assertClean(rel, content) {
+
+// 自分の置き場・相談フォーム・LINE の URL のホスト名（運営会社や窓口の名前を含んでよい所）。
+export function allowedHosts(config, siteUrl) {
+  const d = (config && config.localDesk) || {};
+  const out = new Set();
+  for (const u of [siteUrl, d.formUrl, d.url]) {
+    if (!u) continue;
+    try { out.add(new URL(u).host.toLowerCase()); } catch { /* URL でない値は buildFormUrl などで止まる */ }
+  }
+  return [...out];
+}
+
+export function stripNameOk(html, names = []) {
+  const ok = new Set(names.map((n) => escapeHtml(n)));
+  return String(html).replace(/<span class="name-ok">([^<]*)<\/span>/g, (m, inner) => (ok.has(inner) ? '' : inner));
+}
+
+function stripHosts(text, hosts = []) {
+  let out = String(text);
+  for (const h of hosts) out = out.replace(new RegExp(h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '');
+  return out;
+}
+
+export function assertClean(rel, content, { names = [], hosts = [] } = {}) {
   if (NAME_OK_PAGES.has(rel)) return;
-  const hits = findForbidden(stripNameOk(content));
+  const hits = findForbidden(stripHosts(stripNameOk(content, names), hosts));
   if (hits.length) {
     throw new Error(`${rel}: 名前を書いてよい所の外に、名前があります（${hits.map((h) => h.sample).join(', ')}）。原稿を直してください`);
   }
 }
 
-export function build({ siteUrl: rawSiteUrl = process.env.SITE_URL, distDir, log = () => {}, preview = process.env.PREVIEW === '1' } = {}) {
-  const config = loadConfig();
+// 出す施工事例の写真の置き場を決める。公開する事例の写真は src/assets/ に無ければ止める（fail-closed）。
+// 下書きを見る組み立ての時だけ、下書きの事例の写真を drafts/assets/ からも探す。
+export function planCaseAssets(cases, { preview = false } = {}) {
+  const plan = new Map();
+  for (const c of cases) {
+    for (const p of c.photos || []) {
+      const rel = p.replace(/^assets\//, '');
+      const inRepo = path.join(PATHS.assets, rel);
+      if (fs.existsSync(inRepo)) { plan.set(p, inRepo); continue; }
+      const inDrafts = path.join(PATHS.draftAssets, rel);
+      if (preview && c.draft && fs.existsSync(inDrafts)) { plan.set(p, inDrafts); continue; }
+      throw new Error(c.draft
+        ? `${c.sourceFile}: 下書きの写真 ${p} が drafts/${p} にも src/${p} にもありません`
+        : `${c.sourceFile}: 公開する事例の写真 ${p} が src/${p} にありません（公開を決めた写真だけを drafts/ から src/assets/ へ移します）`);
+    }
+  }
+  return plan;
+}
+
+// 下書きを見る組み立てで、写真が手元に無い下書きの事例は外す（drafts/ はリポジトリに無いため、CI などでは外れる）。
+export function selectPreviewCases(cases, { preview = false, log = () => {} } = {}) {
+  if (!preview) return cases;
+  return cases.filter((c) => {
+    if (!c.draft) return true;
+    const missing = (c.photos || []).filter((p) => {
+      const rel = p.replace(/^assets\//, '');
+      return !fs.existsSync(path.join(PATHS.assets, rel)) && !fs.existsSync(path.join(PATHS.draftAssets, rel));
+    });
+    if (missing.length) log(`施工事例 ${c.slug}: 下書きの写真が手元に無いため、下書きの組み立てから外す（${missing.join(', ')}）`);
+    return !missing.length;
+  });
+}
+
+// 素材を複製する。施工事例の写真（assets/cases/）だけは、planCaseAssets が決めた物に限る。
+function copyAssets(distDir, plan) {
+  for (const f of walk(PATHS.assets)) {
+    const rel = path.relative(PATHS.assets, f).split(path.sep).join('/');
+    if (rel.startsWith('cases/')) continue;
+    const to = path.join(distDir, 'assets', rel);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(f, to);
+  }
+  for (const [p, from] of plan) {
+    const to = path.join(distDir, p);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(from, to);
+  }
+}
+
+export function build({ siteUrl: rawSiteUrl, distDir, log = () => {}, preview = process.env.PREVIEW === '1', config: configOverride } = {}) {
+  // config を渡した時は、その値で組み立てる（検査で設定ファイルを書き換えずに確かめるため）。
+  const config = configOverride ? JSON.parse(JSON.stringify(configOverride)) : loadConfig();
+  if (rawSiteUrl === undefined) {
+    rawSiteUrl = process.env.SITE_URL;
+    assertSiteUrlSource(config, rawSiteUrl);
+  }
   const siteUrl = resolveSiteUrl(config, rawSiteUrl);
   if (!distDir) distDir = preview ? path.join(ROOT, PREVIEW_DIST) : PATHS.dist;
   const links = loadLinks();
@@ -921,7 +1036,7 @@ export function build({ siteUrl: rawSiteUrl = process.env.SITE_URL, distDir, log
   const privacyFile = path.join(PATHS.pages, 'privacy.md');
   const privacy = fs.existsSync(privacyFile) ? loadPage('privacy') : null;
   const privacyOn = Boolean(privacy && (!privacy.draft || preview));
-  const cases = loadCases(PATHS.cases, { log, includeDrafts: preview });
+  const cases = selectPreviewCases(loadCases(PATHS.cases, { log, includeDrafts: preview }), { preview, log });
   // 公開できる施工事例が1本以上ある時だけ、ナビに「施工事例」を出す。
   config.showCasesNav = cases.length > 0;
   config.showPrivacy = privacyOn;
@@ -983,17 +1098,19 @@ export function build({ siteUrl: rawSiteUrl = process.env.SITE_URL, distDir, log
   }
 
   // 全部そろってから書く（途中で失敗した時に半端な dist/ を残さない）。
-  for (const o of outputs) assertClean(o.rel, o.content);
+  const guard = { names: allowedNames(config), hosts: allowedHosts(config, siteUrl) };
+  for (const o of outputs) assertClean(o.rel, o.content, guard);
+
+  // 施工事例の写真は、出す事例が使う物だけを複製する（下書きの写真を本番に出さない）。
+  const assetPlan = planCaseAssets(cases, { preview });
 
   fs.rmSync(distDir, { recursive: true, force: true });
   fs.mkdirSync(distDir, { recursive: true });
   for (const o of outputs) writeOut(distDir, o.rel, o.content);
-  if (fs.existsSync(PATHS.assets)) {
-    fs.cpSync(PATHS.assets, path.join(distDir, 'assets'), { recursive: true });
-  }
+  copyAssets(distDir, assetPlan);
   // 複製した素材にも禁止語が無いか見る（SVG やテキストの素材のため）。
   for (const f of walk(path.join(distDir, 'assets'))) {
-    if (/\.(css|svg|txt|json|js|html|xml)$/i.test(f)) assertClean(path.relative(distDir, f), fs.readFileSync(f, 'utf8'));
+    if (/\.(css|svg|txt|json|js|html|xml)$/i.test(f)) assertClean(path.relative(distDir, f), fs.readFileSync(f, 'utf8'), guard);
   }
 
   for (const o of outputs) {

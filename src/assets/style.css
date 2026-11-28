@@ -200,5 +200,5 @@ body{padding-bottom:84px}
 .desk-line{display:inline-block;margin:8px 0 0 12px}
 html[data-region=own] .outside-compare{font-size:.88em}html[data-region=out] .outside-compare{outline:3px solid #d9480f}
 .pair-link{border-left:4px solid #1f6f43;padding:6px 10px}
-.draft-banner{margin:0;padding:.5rem 1rem;background:#ffe3e3;color:#7a0000;font-weight:700;text-align:center}
+.draft-banner{margin:0;padding:.5rem 1rem;background:#ffe3e3;color:#7a0000;font-weight:700;text-align:center}.draft-banner p{margin:0}.draft-banner ul{text-align:left;font-weight:400;max-width:40rem;margin:.3rem auto}.sticky-line.is-hidden{display:none}
 .local-desk-button.is-form,.sticky-line{background:#1f6f43}

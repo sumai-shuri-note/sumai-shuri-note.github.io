@@ -7,6 +7,11 @@ days: 確認中
 hitokoto: 今の窓はそのままに、内側にもう一つ窓を付けました。
 updated: 2026-11-28
 ready: false
+checks:
+  - 工期（着工から引き渡しまで）
+  - 補助金（先進的窓リノベなど）を使ったか
+  - 元請けの会社がある時は、その会社の了承
+  - この現場を、このサイトの施工事例に載せてよいか（施主の了承）
 pair: uchimado-mansion-tetsuzuki
 ---
 
@@ -22,10 +27,6 @@ pair: uchimado-mansion-tetsuzuki
 - 腰の高さの窓と、床までの掃き出し窓に取り付けました。
 
 [[photo:床までの掃き出し窓に取り付けた内窓|assets/cases/koto-uchimado-02.jpg]]
-
-## こだわった点
-
-外の景色が写る窓の写真は、ガラスの部分をぼかしています。内窓には、製品の種類を示すラベルが付いています。
 
 [[photo:内窓の鍵と取っ手|assets/cases/koto-uchimado-03.jpg]]
 
