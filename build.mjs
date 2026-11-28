@@ -214,7 +214,8 @@ export function buildFormUrl(d, pagePath) {
 }
 
 // [[desk:general]] / [[desk:pest]] → 自社の相談の案内（地域の選択つき）。
-// 地域を選ぶと、自社の対象なら相談の入口を、対象の外なら比較表への案内を前に出す。選ばない人には全部を見せる。
+// 地域を選ぶと、自社の対象なら相談の入口（LINE・フォーム）を、対象の外なら比較表への案内だけを出す。
+// 選ぶ前は、どちらも出さない（2026-11-28 代表：公式LINEへの直行と、対象の外からの流入を防ぐ）。
 let siteUrlForDesk = '';
 let deskCtx = { pagePath: '', hasCompare: false, count: 0 };
 export function renderDesk(kind, config) {
@@ -667,7 +668,7 @@ export function renderOperatorLine(config, siteUrl) {
 }
 
 // 地域の選択と、クリックの計測（GA4 の番号がある時だけ送る）。保存は読む人の端末の中だけ。
-// 保存できない端末でも、ページは全部の案内を見せたまま動く。
+// 保存できない端末や JavaScript が無い時も、地域の選択は CSS（:checked）で動く。覚えないだけ。
 export const PAGE_SCRIPT = `<script>(function(){var d=document,h=d.documentElement,K='sn-region-';h.className+=' js';
 function ev(n,p){try{if(typeof gtag==='function')gtag('event',n,p)}catch(e){}}
 function get(k){try{return localStorage.getItem(K+k)}catch(e){return null}}
