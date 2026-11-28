@@ -28,7 +28,8 @@
     "stickyLabel": "無料で相談する",
     "brand": "LA-LUCATO（ラルカート）",
     "brandShort": "LA-LUCATO",
-    "regionQuestion": "お住まいの地域を選ぶと、合う相談先を前に出します",
+    "regionQuestion": "お住まいの地域を選んでください",
+    "regionWait": "地域を選ぶと、合う相談の入口が出ます。",
     "regions": {
       "general": [
         {

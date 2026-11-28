@@ -506,12 +506,80 @@ test('相談の枠に地域の選択があり、追従ボタンはその枠へ�
     const html = read(path.join(DIST, 'articles', a.slug, 'index.html'));
     if (!html.includes('class="local-desk"')) continue;
     assert.ok(html.includes('id="consult"'), `${a.slug}: 相談の枠に印`);
-    assert.ok(/data-r="(near|kanto)"/.test(html) && html.includes('data-r="out"'), `${a.slug}: 地域の選択`);
+    assert.ok(/<input type="radio" class="rg-in"[^>]*value="(near|kanto)" data-own="1">/.test(html), `${a.slug}: 自社の対象の地域の選択`);
+    assert.ok(/<input type="radio" class="rg-in"[^>]*value="out" data-own="0">/.test(html), `${a.slug}: 対象の外の選択`);
+    assert.ok(html.includes('<div class="rg"><p class="rg-q">') && html.includes('<p class="desk-wait">'), `${a.slug}: 選ぶ前の案内（隠していない）`);
     assert.ok(html.includes('class="sticky-line" href="#consult"'), `${a.slug}: 追従ボタン`);
     assert.equal((html.match(/id="consult"/g) || []).length, 1, `${a.slug}: 印は1つ`);
   }
   const about = read(path.join(DIST, 'about', 'index.html'));
   assert.ok(about.includes(`class="sticky-line" href="${resolveSiteUrl(config, '')}#consult"`), '枠の無いページはトップの枠へ');
+  assert.ok(read(path.join(DIST, 'index.html')).includes('id="consult"'), 'トップに相談の枠がある');
+});
+
+// desk-own（地域を選んだ後に出る枠）の範囲を、div の入れ子を数えて取り出す。
+function deskOwnRanges(html) {
+  const out = [];
+  const open = '<div class="desk-own">';
+  let i = html.indexOf(open);
+  while (i !== -1) {
+    const re = /<\/?div\b/g;
+    re.lastIndex = i;
+    let depth = 0;
+    let end = -1;
+    let m;
+    while ((m = re.exec(html))) {
+      depth += m[0] === '<div' ? 1 : -1;
+      if (depth === 0) { end = html.indexOf('>', m.index) + 1; break; }
+    }
+    assert.ok(end > i, 'desk-own の閉じタグがある');
+    out.push([i, end]);
+    i = html.indexOf(open, end);
+  }
+  return out;
+}
+
+// LINE・フォームへ飛ぶリンクのうち、desk-own の外にある物を返す。
+function entryLinksOutsideDesk(html, prefixes) {
+  const ranges = deskOwnRanges(html);
+  const bad = [];
+  for (const m of html.matchAll(/href="([^"]+)"/g)) {
+    const url = m[1].replace(/&amp;/g, '&');
+    if (!prefixes.some((p) => url.startsWith(p))) continue;
+    if (!ranges.some(([a, b]) => m.index > a && m.index < b)) bad.push(url);
+  }
+  return bad;
+}
+
+test('LINE・フォームの入口は、地域を選んだ後に出る枠の中だけにある（直行するボタンが無い）', () => {
+  const linePrefixes = ['https://line.me/', 'https://lin.ee/', 'line://', config.localDesk.url];
+  let desks = 0;
+  for (const f of htmlFiles(DIST)) {
+    const html = read(f);
+    const rel = path.relative(DIST, f);
+    assert.deepEqual(entryLinksOutsideDesk(html, linePrefixes), [], `${rel}: 枠の外に LINE へのリンク`);
+    desks += deskOwnRanges(html).length;
+    const sticky = html.match(/<a class="sticky-line" href="([^"]+)"/);
+    if (sticky) assert.ok(/#consult$/.test(sticky[1]), `${rel}: 追従ボタンは相談の枠へ移動するだけ`);
+  }
+  assert.ok(desks >= 20, `相談の枠 ${desks}`);
+  // フォームの URL が決まった時も同じ（フォームも LINE も枠の中だけ）。
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gdn-gate-'));
+  try {
+    const formUrl = 'https://form.example.test/contact';
+    build({ siteUrl: '', distDir: tmp, config: { ...config, localDesk: { ...config.localDesk, formUrl } } });
+    for (const f of htmlFiles(tmp)) {
+      const html = read(f);
+      assert.deepEqual(entryLinksOutsideDesk(html, [...linePrefixes, 'https://form.example.test/']), [], `${path.relative(tmp, f)}: 枠の外にフォームか LINE`);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  // 選ぶ前は枠を出さない作り（CSS）。JavaScript が無くても :checked で切り替わる。
+  const css = read(path.join(DIST, 'assets', 'style.css'));
+  assert.ok(css.includes('.desk-own,.desk-out{display:none}'), '選ぶ前は入口を出さない');
+  assert.ok(css.includes('.local-desk:has(.rg-in[data-own="1"]:checked) .desk-own{display:block}'), '自社の対象を選ぶと入口が出る（JavaScript なし）');
+  assert.ok(css.includes('.local-desk[data-sel=own] .desk-own'), '自社の対象を選ぶと入口が出る（JavaScript あり・古いブラウザ）');
 });
 
 test('比較表の見出しは「地域外・複数社を比べたい方へ」で、相談の枠から飛べる', () => {

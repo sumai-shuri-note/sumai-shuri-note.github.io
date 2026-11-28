@@ -225,6 +225,7 @@ export function renderDesk(kind, config) {
   if (!/^https:\/\//.test(d.url)) throw new Error('localDesk.url は https で始めてください');
   const regions = (d.regions && d.regions[kind]) || [];
   if (!regions.length) throw new Error(`site.config.json の localDesk.regions.${kind} がありません`);
+  if (!d.regionWait) throw new Error('site.config.json に localDesk.regionWait がありません');
   deskCtx.count += 1;
   const idAttr = deskCtx.count === 1 ? ' id="consult"' : '';
   const formUrl = buildFormUrl(d, deskCtx.pagePath);
@@ -233,12 +234,19 @@ export function renderDesk(kind, config) {
       + `<a class="desk-line" href="${escapeHtml(d.url)}" rel="noopener" target="_blank" data-ev="consult_line">${escapeHtml(d.lineButtonSub)}</a>`
     : `<a class="local-desk-button" href="${escapeHtml(d.url)}" rel="noopener" target="_blank" data-ev="consult_line">${escapeHtml(d.button)}</a>`;
   const brand = d.brand ? `<p class="desk-brand">相談先：${nameOk(d.brand)}。${escapeHtml(d.who)}です。</p>` : `<p>${escapeHtml(d.who)}がお答えします。</p>`;
-  const buttons = regions.map((r) => `<button type="button" data-r="${escapeHtml(r.key)}" data-own="${r.own ? '1' : '0'}" aria-pressed="false">${escapeHtml(r.label)}</button>`).join('');
+  // 地域の選択は radio と label。JavaScript が無くても、選んだ地域に合わせて案内が切り替わる（CSS の :checked）。
+  // 自社の対象の地域を選んだ時だけ、LINE・フォームの入口（desk-own）が出る。選ぶ前は入口を出さない。
+  const group = `rg-${kind}-${deskCtx.count}`;
+  for (const r of regions) {
+    if (!/^[a-z0-9-]+$/.test(String(r.key))) throw new Error(`localDesk.regions.${kind} の key は英小文字・数字・ハイフンだけにしてください`);
+  }
+  const buttons = regions.map((r) => `<input type="radio" class="rg-in" name="${group}" id="${group}-${escapeHtml(r.key)}" value="${escapeHtml(r.key)}" data-own="${r.own ? '1' : '0'}"><label for="${group}-${escapeHtml(r.key)}">${escapeHtml(r.label)}</label>`).join('');
   const outLink = deskCtx.hasCompare
     ? `<a href="#compare" data-ev="to_compare">${escapeHtml(d.toCompare)}</a>`
     : `<a href="${escapeHtml(siteUrlForDesk)}#sec-articles">${escapeHtml(d.toArticles)}</a>`;
   return `<aside class="local-desk"${idAttr} data-desk="${escapeHtml(kind)}"><p class="local-desk-title"><strong>${escapeHtml(d.offerTitle)}</strong></p>`
-    + `<div class="rg" hidden><p class="rg-q">${escapeHtml(d.regionQuestion)}</p><p class="rg-btns">${buttons}</p></div>`
+    + `<div class="rg"><p class="rg-q">${escapeHtml(d.regionQuestion)}</p><p class="rg-btns">${buttons}</p></div>`
+    + `<p class="desk-wait">${escapeHtml(d.regionWait)}</p>`
     + `<div class="desk-own"><p class="local-desk-area">${escapeHtml(k.area)}の方（${escapeHtml(k.areaNote)}）</p>`
     + `<p>${escapeHtml(d.offer)}</p>${brand}`
     + `<p class="desk-cta">${cta}</p>`
@@ -664,12 +672,10 @@ export const PAGE_SCRIPT = `<script>(function(){var d=document,h=d.documentEleme
 function ev(n,p){try{if(typeof gtag==='function')gtag('event',n,p)}catch(e){}}
 function get(k){try{return localStorage.getItem(K+k)}catch(e){return null}}
 function put(k,v){try{localStorage.setItem(K+k,v)}catch(e){}}
-function apply(desk,v){var b=desk.querySelector('[data-r="'+v+'"]');if(!b)return;var own=b.getAttribute('data-own')==='1';desk.setAttribute('data-sel',own?'own':'out');
-[].forEach.call(desk.querySelectorAll('[data-r]'),function(x){x.setAttribute('aria-pressed',x===b?'true':'false')});if(desk.id==='consult')h.setAttribute('data-region',own?'own':'out')}
-[].forEach.call(d.querySelectorAll('.local-desk[data-desk]'),function(desk){var rg=desk.querySelector('.rg');if(rg)rg.hidden=false;var v=get(desk.getAttribute('data-desk'));if(v)apply(desk,v)});
-d.addEventListener('click',function(e){var t=e.target&&e.target.closest?e.target.closest('[data-r],[data-ev]'):null;if(!t)return;
-if(t.hasAttribute('data-r')){var desk=t.closest('.local-desk'),v=t.getAttribute('data-r');put(desk.getAttribute('data-desk'),v);apply(desk,v);ev('region_select',{region:v});return}
-ev(t.getAttribute('data-ev'),{page_path:location.pathname})});
+function apply(desk,inp){var own=inp.getAttribute('data-own')==='1';desk.setAttribute('data-sel',own?'own':'out');if(desk.id==='consult')h.setAttribute('data-region',own?'own':'out')}
+[].forEach.call(d.querySelectorAll('.local-desk[data-desk]'),function(desk){var v=get(desk.getAttribute('data-desk'));if(!v||!/^[a-z0-9-]+$/.test(v))return;var inp=desk.querySelector('.rg-in[value="'+v+'"]');if(inp){inp.checked=true;apply(desk,inp)}});
+d.addEventListener('change',function(e){var t=e.target;if(!t||!t.classList||!t.classList.contains('rg-in'))return;var desk=t.closest('.local-desk');if(!desk)return;put(desk.getAttribute('data-desk'),t.value);apply(desk,t);ev('region_select',{region:t.value})});
+d.addEventListener('click',function(e){var t=e.target&&e.target.closest?e.target.closest('[data-ev]'):null;if(t)ev(t.getAttribute('data-ev'),{page_path:location.pathname})});
 var s=d.querySelector('.sticky-line'),c=d.getElementById('consult');if(s&&c&&'IntersectionObserver' in window)new IntersectionObserver(function(es){es.forEach(function(e){s.classList.toggle('is-hidden',e.isIntersecting)})}).observe(c);})();</script>`;
 
 function ga4Snippet(id) {
