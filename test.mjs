@@ -16,11 +16,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
 import {
   NAME_OK_PAGES, NAME_OK_SOURCES, stripNameOk,
   allowedNames, allowedHosts, assertClean, assertSiteUrlSource, loadCases, photoRefs,
-  buildFormUrl, renderDesk, resolveSiteUrl, PREVIEW_DIST,
+  buildFormUrl, renderDesk, renderOutside, renderLayout, resolveSiteUrl, PREVIEW_DIST, PAGE_SCRIPT,
   PATHS,
   REQUIRED_HEADINGS,
   build,
@@ -99,7 +100,9 @@ test('全 HTML に広告表記・著者欄・最終更新日・canonical・viewp
   for (const f of files) {
     const html = read(f);
     const rel = path.relative(DIST, f);
-    assert.ok(html.includes(config.prBanner), `${rel}: 広告表記`);
+    assert.match(html, /<body>\s*<p class="pr-banner">広告（アフィリエイト広告を利用しています）<\/p>/, `${rel}: ページの先頭に広告表記`);
+    assert.doesNotMatch(html, /東証|上場企業|上場会社|株式上場|顧客満足度\s*(?:[NＮ][oＯｏ][.．]?\s*)?[1１]|地域最安|最安値/i, `${rel}: 禁止訴求`);
+    assert.ok(!html.includes(links['kyutouki-koukan'].reserveAdHtml), `${rel}: 予備素材は非掲載`);
     assert.ok(html.includes(config.author.line), `${rel}: 著者欄`);
     assert.ok(html.includes('最終更新日：'), `${rel}: 最終更新日`);
     assert.match(html, /<link rel="canonical" href="https?:\/\/[^"]+">/, `${rel}: canonical`);
@@ -209,7 +212,7 @@ async function realLikeUrls() {
 
 test('本当の URL（運営会社のサブドメイン・窓口の本体サイトのフォーム）にしてもビルドが通り、本文の名前は止まる', async () => {
   const { siteUrl, formUrl, words } = await realLikeUrls();
-  const cfg = { ...config, siteUrl, localDesk: { ...config.localDesk, formUrl } };
+  const cfg = { ...config, siteUrl, localDesk: { ...config.localDesk, enabled: true, formUrl } };
   const guard = { names: allowedNames(cfg), hosts: allowedHosts(cfg, siteUrl) };
   // URL の中のホスト名は通る。
   assert.doesNotThrow(() => assertClean('a.html', `<link rel="canonical" href="${siteUrl}a/"><a href="${formUrl}?src=sumai-note">相談</a>`, guard));
@@ -485,7 +488,7 @@ test('FAQ が3問でない原稿は止まる', () => {
 // ---------- 9. 相談の入口（2026-11-28 再設計） ----------
 
 test('相談の入口：フォームのURLが空ならLINEだけ、決まれば src=sumai-note と page が付く', () => {
-  const d = { ...config.localDesk };
+  const d = { ...config.localDesk, enabled: true };
   assert.equal(buildFormUrl({ ...d, formUrl: '' }, 'articles/x/'), '', '空なら作らない');
   const u = new URL(buildFormUrl({ ...d, formUrl: 'https://form.example.test/contact' }, 'articles/kyutouki-koukan-hiyou/'));
   assert.equal(u.searchParams.get('src'), 'sumai-note');
@@ -494,27 +497,22 @@ test('相談の入口：フォームのURLが空ならLINEだけ、決まれば 
   const withForm = renderDesk('general', { ...config, localDesk: { ...d, formUrl: 'https://form.example.test/contact' } });
   assert.ok(withForm.includes('data-ev="consult_form"') && withForm.includes('src=sumai-note'), 'フォームが主');
   assert.ok(withForm.includes('data-ev="consult_line"'), 'LINE は補助として残る');
-  const lineOnly = renderDesk('general', config);
+  const lineOnly = renderDesk('general', { ...config, localDesk: d });
   if (!config.localDesk.formUrl) {
     assert.ok(!lineOnly.includes('consult_form'), 'フォームが決まるまではフォームを出さない');
     assert.ok(lineOnly.includes(`href="${config.localDesk.url}"`), 'LINE を出す');
   }
 });
 
-test('相談の枠に地域の選択があり、追従ボタンはその枠へ飛ぶ', () => {
-  for (const a of articles) {
-    const html = read(path.join(DIST, 'articles', a.slug, 'index.html'));
-    if (!html.includes('class="local-desk"')) continue;
-    assert.ok(html.includes('id="consult"'), `${a.slug}: 相談の枠に印`);
-    assert.ok(/<input type="radio" class="rg-in"[^>]*value="(near|kanto)" data-own="1">/.test(html), `${a.slug}: 自社の対象の地域の選択`);
-    assert.ok(/<input type="radio" class="rg-in"[^>]*value="out" data-own="0">/.test(html), `${a.slug}: 対象の外の選択`);
-    assert.ok(html.includes('<div class="rg"><p class="rg-q">') && html.includes('<p class="desk-wait">'), `${a.slug}: 選ぶ前の案内（隠していない）`);
-    assert.ok(html.includes('class="sticky-line" href="#consult"'), `${a.slug}: 追従ボタン`);
-    assert.equal((html.match(/id="consult"/g) || []).length, 1, `${a.slug}: 印は1つ`);
+test('相談・追従ボタン、会話の見本、価格表は既定では出さない', () => {
+  for (const file of htmlFiles(DIST)) {
+    const html = read(file);
+    assert.doesNotMatch(html, /id="consult"|class="sticky-line"|class="price-table"|class="ui-prices"|class="chat"/);
   }
-  const about = read(path.join(DIST, 'about', 'index.html'));
-  assert.ok(about.includes(`class="sticky-line" href="${resolveSiteUrl(config, '')}#consult"`), '枠の無いページはトップの枠へ');
-  assert.ok(read(path.join(DIST, 'index.html')).includes('id="consult"'), 'トップに相談の枠がある');
+  const optedIn = { ...config, localDesk: { ...config.localDesk, enabled: true } };
+  assert.match(renderDesk('general', optedIn), /id="consult"|class="local-desk"/);
+  assert.doesNotMatch(renderDesk('general', optedIn), /class="price-table"|class="chat"/);
+  assert.equal(renderDesk('pest', optedIn), '');
 });
 
 // desk-own（地域を選んだ後に出る枠）の範囲を、div の入れ子を数えて取り出す。
@@ -562,15 +560,18 @@ test('LINE・フォームの入口は、地域を選んだ後に出る枠の中�
     const sticky = html.match(/<a class="sticky-line" href="([^"]+)"/);
     if (sticky) assert.ok(/#consult$/.test(sticky[1]), `${rel}: 追従ボタンは相談の枠へ移動するだけ`);
   }
-  assert.ok(desks >= 20, `相談の枠 ${desks}`);
+  assert.equal(desks, 0, '既定では相談の枠を出さない');
   // フォームの URL が決まった時も同じ（フォームも LINE も枠の中だけ）。
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gdn-gate-'));
   try {
     const formUrl = 'https://form.example.test/contact';
-    build({ siteUrl: '', distDir: tmp, config: { ...config, localDesk: { ...config.localDesk, formUrl } } });
+    build({ siteUrl: '', distDir: tmp, config: { ...config, localDesk: { ...config.localDesk, enabled: true, formUrl } } });
     for (const f of htmlFiles(tmp)) {
       const html = read(f);
       assert.deepEqual(entryLinksOutsideDesk(html, [...linePrefixes, 'https://form.example.test/']), [], `${path.relative(tmp, f)}: 枠の外にフォームか LINE`);
+      if (articles.some((article) => article.cluster.includes('害獣') && f === path.join(tmp, article.urlPath, 'index.html'))) {
+        assert.doesNotMatch(html, /720lnuik|sticky-line" href|form\.example\.test/);
+      }
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -582,27 +583,99 @@ test('LINE・フォームの入口は、地域を選んだ後に出る枠の中�
   assert.ok(css.includes('.local-desk[data-sel=own] .desk-own'), '自社の対象を選ぶと入口が出る（JavaScript あり・古いブラウザ）');
 });
 
-test('比較表の見出しは「地域外・複数社を比べたい方へ」で、相談の枠から飛べる', () => {
-  assert.equal(config.outsideCompare.title, '地域外・複数社を比べたい方へ');
-  let seen = 0;
-  for (const a of articles) {
-    const html = read(path.join(DIST, 'articles', a.slug, 'index.html'));
-    if (!html.includes('class="outside-compare"')) continue;
-    seen += 1;
-    assert.ok(html.includes('<aside class="outside-compare" id="compare"><h2>地域外・複数社を比べたい方へ</h2>'), `${a.slug}: 見出し`);
-    if (html.includes('class="local-desk"')) assert.ok(html.includes('href="#compare"'), `${a.slug}: 枠から比較表へ`);
+test('広告枠は1案件を複数社と案内せず、地域条件のある広告は有効化されるまで出ない', () => {
+  assert.match(renderOutside('内装', links, config, 'sample'), /掲載先は1サービス/);
+  assert.doesNotMatch(renderOutside('内装', links, config, 'sample'), /複数社/);
+  const regionalPrograms = articles.map((article) => ({
+    article,
+    entry: article.cluster.includes('害獣') ? links['gaiju-kujo-gyosha']
+      : /^kyutouki-/.test(article.slug) ? links['kyutouki-koukan'] : null,
+  })).filter(({ entry }) => entry);
+  for (const { article, entry } of regionalPrograms) {
+    const page = read(path.join(DIST, article.urlPath, 'index.html'));
+    assert.doesNotMatch(page.split('<template>')[0], /px\.a8\.net|720lnuik/);
+    if (!entry.adHtml || !entry.eligiblePrefectures.length) {
+      assert.doesNotMatch(page, /data-affiliate-region>/);
+      continue;
+    }
+    assert.ok(page.includes(entry.adHtml), `${article.slug}: A8広告HTMLの原文`);
+    const options = [...page.matchAll(/<option value="([^"]+)">/g)].map((option) => option[1]);
+    assert.deepEqual(options, entry.eligiblePrefectures, `${article.slug}: 対象都道府県`);
+    assert.ok(page.includes(`data-article-id="${article.slug}" data-program-id="${entry.programId}" data-placement-id="regional-cta"`));
+    if (entry.programId === 's00000015892034') {
+      assert.deepEqual(options, ['東京都', '神奈川県']);
+      assert.match(page, /※対象エリア：東京都・神奈川県（離島を除く）/);
+      assert.match(page, /data-affiliate-island-check hidden/);
+      assert.match(page, /data-affiliate-mainland/);
+    } else {
+      assert.equal(options.length, 47);
+      assert.doesNotMatch(page, /data-affiliate-island-check hidden/);
+    }
   }
-  assert.ok(seen >= 5, `比較表のある記事 ${seen}`);
+
+  const originalAd = '<a href="https://px.a8.net/svt/ejp?a8mat=TEST" rel="nofollow">広告テキスト</a>\n<img src="https://www12.a8.net/0.gif?a8mat=TEST" width="1" height="1" alt="">';
+  const seed = {
+    ...links,
+    'kyutouki-koukan': {
+      ...links['kyutouki-koukan'],
+      adHtml: originalAd,
+      eligiblePrefectures: ['東京都', '神奈川県'],
+    },
+  };
+  const html = renderOutside('水回り', seed, config, 'kyutouki-oyu-denai');
+  assert.match(html, /<option value="東京都">東京都<\/option>/);
+  assert.match(html, /<option value="神奈川県">神奈川県<\/option>/);
+  assert.doesNotMatch(html, /埼玉県/);
+  assert.doesNotMatch(html.split('<template>')[0], /px\.a8\.net|\.gif/);
+  assert.match(html, /data-program-id="s00000015892034" data-placement-id="regional-cta"/);
+  assert.doesNotMatch(renderOutside('水回り', seed, config, 'toilet-tsumari-jibunde'), /a8mat=TEST/);
+  assert.equal(renderLink('kyutouki-koukan', seed, config, 'sample'), '');
+  assert.ok(html.includes(originalAd), '提供された広告HTMLをそのまま出す');
+  seed['kyutouki-koukan'].adHtml = originalAd.replace('0.gif?a8mat=TEST', '0.gif?a8mat=OTHER');
+  assert.throws(() => renderOutside('水回り', seed, config, 'kyutouki-oyu-denai'), /A8通常広告用HTML/);
 });
 
-test('施工事例のページの下に相談の枠がある', () => {
-  const dir = path.join(DIST, 'cases');
-  const pages = walk(dir).filter((f) => f.endsWith('index.html') && path.dirname(f) !== dir);
-  assert.ok(pages.length >= 1, `事例 ${pages.length}`);
-  for (const f of pages) {
-    const html = read(f);
-    assert.ok(html.includes('class="local-desk" id="consult"'), `${path.relative(DIST, f)}: 相談の枠`);
+test('GA4 の計測IDは任意で、広告クリックは遷移を止めず1回だけ送る', () => {
+  const page = { kind: 'page', title: 'Test', description: 'Test', updated: '2026-12-11', bodyHtml: '', jsonLd: [] };
+  const siteUrl = 'https://example.test/';
+  assert.doesNotMatch(renderLayout({ page, siteUrl, config: { ...config, ga4MeasurementId: '' } }), /googletagmanager/);
+  for (const file of htmlFiles(DIST)) {
+    const output = read(file);
+    assert.equal((output.match(/googletagmanager\.com\/gtag\/js/g) || []).length, config.ga4MeasurementId ? 1 : 0);
+    if (config.ga4MeasurementId) assert.ok(output.includes(`gtag('config','${config.ga4MeasurementId}')`));
   }
+  const html = renderLayout({ page, siteUrl, config: { ...config, ga4MeasurementId: 'G-TEST123' } });
+  assert.equal((html.match(/googletagmanager\.com\/gtag\/js/g) || []).length, 1);
+  assert.throws(() => renderLayout({ page, siteUrl, config: { ...config, ga4MeasurementId: "G-';" } }), /GA4/);
+
+  const attributes = new Set();
+  const listeners = new Map();
+  const events = [];
+  const document = {
+    documentElement: { hasAttribute: (key) => attributes.has(key), setAttribute: (key) => attributes.add(key) },
+    querySelectorAll: () => [], querySelector: () => null, getElementById: () => null,
+    addEventListener: (name, listener) => {
+      assert.ok(!listeners.has(name) || name === 'change', `duplicate ${name}`);
+      listeners.set(name, listener);
+    },
+  };
+  const script = PAGE_SCRIPT.replace(/^<script>|<\/script>$/g, '');
+  const context = { document, gtag: (...args) => events.push(args) };
+  vm.runInNewContext(script, context);
+  vm.runInNewContext(script, context);
+  const dataset = { articleId: 'article', programId: 'program', placementId: 'regional-cta' };
+  const click = {
+    button: 0, type: 'click', target: { closest: () => ({ closest: () => ({ dataset, getAttribute: () => 'affiliate_click' }) }) },
+    preventDefault: () => assert.fail('navigation prevented'),
+  };
+  listeners.get('click')(click);
+  listeners.get('auxclick')({ ...click, button: 0, type: 'auxclick' });
+  assert.equal(events.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(events[0])), ['event', 'affiliate_click', {
+    article_id: 'article', program_id: 'program', placement_id: 'regional-cta',
+  }]);
+  listeners.get('auxclick')({ ...click, button: 1, type: 'auxclick' });
+  assert.equal(events.length, 2);
 });
 
 test('正規のURLは設定の1か所（siteUrl）で決まり、環境変数で上書きできる', () => {

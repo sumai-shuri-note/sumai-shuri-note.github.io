@@ -150,6 +150,12 @@ draft: false              # true にすると出さない（省略可）
 - `searchConsoleVerification`：Search Console の HTML タグ方式の値。
 - `ga4MeasurementId`：GA4 の測定 ID（`G-` で始まる物）。入れると gtag の読み込みが全ページに入ります。
 
+案件別の広告クリックは `affiliate_click` で送り、`article_id`、`program_id`、`placement_id` が入ります。測定IDが空欄ならGoogleタグを出しません。
+
+害獣駆除110番とお湯が出ない.comは、`links.json` の該当案件にA8の「通常広告用」テキスト素材のHTML全文を `adHtml` に、成果対象の `eligiblePrefectures`（例: `["東京都", "神奈川県"]`）がそろった場合にだけ表示します。A8のHTMLは編集せず、掲載許可と地域より細かい除外条件はA8の管理画面で確かめてください。選択した都道府県が対象の場合だけ広告リンクと計測画像を表示します。 給湯器の主力素材は002で、東京都・神奈川県を選択し、離島ではないことを確認した後に表示します。予備の素材001は `reserveAdHtml` に保管します。
+
+P0確認中は `localDesk.enabled` と `localDesk.showUnverifiedExamples` がともに `false` です。害獣記事の自社相談はこの設定にかかわらず出しません。
+
 ## 公開のしくみ
 
 `main` に入ると、検査 → ビルド → 公開が動きます。`main` へ入れるのは、代表の承認の後です。

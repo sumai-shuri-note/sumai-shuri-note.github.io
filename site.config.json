@@ -12,12 +12,14 @@
     "line": "現場のプロ編集部（配管・内装・害獣駆除の現場で働く人たち）",
     "path": "about/"
   },
-  "prBanner": "本ページにはプロモーション（広告）が含まれています",
+  "prBanner": "広告（アフィリエイト広告を利用しています）",
   "priceNote": "価格は記事作成時点のものです。最新の価格は各販売ページで確かめてください。",
   "linkPendingText": "（リンク準備中）",
   "searchConsoleVerification": "",
-  "ga4MeasurementId": "",
+  "ga4MeasurementId": "G-LP1P92P4Z5",
   "localDesk": {
+    "enabled": false,
+    "showUnverifiedExamples": false,
     "url": "https://line.me/R/ti/p/@720lnuik",
     "formUrl": "",
     "formParams": {
