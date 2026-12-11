@@ -162,13 +162,55 @@ export function loadLinks(file = PATHS.links) {
 
 // ---------- 札（placeholder）の置き換え ----------
 
-// [[link:札]] → 計測つきリンク。url が空なら「（リンク準備中）」の文字。
-export function renderLink(slug, links, config) {
+const PREFECTURES = '北海道 青森県 岩手県 宮城県 秋田県 山形県 福島県 茨城県 栃木県 群馬県 埼玉県 千葉県 東京都 神奈川県 新潟県 富山県 石川県 福井県 山梨県 長野県 岐阜県 静岡県 愛知県 三重県 滋賀県 京都府 大阪府 兵庫県 奈良県 和歌山県 鳥取県 島根県 岡山県 広島県 山口県 徳島県 香川県 愛媛県 高知県 福岡県 佐賀県 長崎県 熊本県 大分県 宮崎県 鹿児島県 沖縄県'.split(' ');
+const HEATER_ARTICLES = ['kyutouki-koukan-hiyou', 'kyutouki-oyu-denai'];
+
+function affiliateAttributes(entry, slug, articleId, placementId) {
+  return `href="${escapeHtml(entry.url)}" rel="sponsored nofollow noopener" target="_blank" data-ev="affiliate_click" data-article-id="${escapeHtml(articleId)}" data-program-id="${escapeHtml(entry.programId || slug)}" data-placement-id="${escapeHtml(placementId)}"`;
+}
+
+function affiliatePixel(entry) {
+  return entry.pixel ? `<img src="${escapeHtml(entry.pixel)}" width="1" height="1" alt="" class="ad-px">` : '';
+}
+
+function renderRegionalAffiliate(slug, links, articleId) {
+  const entry = links[slug];
+  const areas = entry?.eligiblePrefectures;
+  if (!entry?.adHtml || !entry.programId || !areas?.length) return '';
+  // A8が提供する通常広告用のテキスト素材を、HTMLのまま出す。
+  const tags = entry.adHtml.match(/^\s*<a\b([^<>]*)>[^<>]+<\/a>\s*<img\b([^<>]*)>\s*$/i);
+  const readAttribute = (attrs, name) => attrs.match(new RegExp(`(?:^|\\s)${name}\\s*=\\s*(["'])((?:(?!\\1).)*)\\1`, 'i'))?.[2]?.replaceAll('&amp;', '&');
+  const landing = tags && URL.parse(readAttribute(tags[1], 'href') ?? '');
+  const pixel = tags && URL.parse(readAttribute(tags[2], 'src') ?? '');
+  if (!landing || !pixel || /\s(?:on[\w-]+|srcset|ping|style)\s*=/i.test(tags[1] + ' ' + tags[2])
+    || landing.origin !== 'https://px.a8.net' || landing.pathname !== '/svt/ejp'
+    || !/^www[0-9]*\.a8\.net$/.test(pixel.hostname) || pixel.protocol !== 'https:'
+    || pixel.port || pixel.pathname !== '/0.gif' || !landing.searchParams.get('a8mat')
+    || landing.searchParams.get('a8mat') !== pixel.searchParams.get('a8mat')) {
+    throw new Error(`links.json: ${slug} のA8通常広告用HTMLを確認してください`);
+  }
+  if (new Set(areas).size !== areas.length || !areas.every((area) => PREFECTURES.includes(area))) {
+    throw new Error(`links.json: ${slug} の対象都道府県を確認してください`);
+  }
+  const areaNote = entry.excludeIslands
+    ? `<p>※対象エリア：${areas.join('・')}（離島を除く）</p>` : '';
+  const islandCheck = entry.excludeIslands
+    ? '<div data-affiliate-island-check hidden><label><input type="checkbox" autocomplete="off" data-affiliate-mainland> 工事先は離島ではありません</label></div>' : '';
+  return `<aside class="outside-compare" data-affiliate-region><h2>対応地域の依頼先</h2><p>掲載先は1サービスです。申込前に対応条件を確認してください。</p>${areaNote}`
+    + `<label>工事先の都道府県 <select autocomplete="off" data-affiliate-prefecture><option value="">選択してください</option>`
+    + areas.map((area) => `<option value="${area}">${area}</option>`).join('')
+    + `<option value="">上記以外</option></select></label>${islandCheck}<div data-affiliate-slot aria-live="polite"></div>`
+    + `<template><p data-affiliate-link data-ev="affiliate_click" data-article-id="${escapeHtml(articleId)}" data-program-id="${escapeHtml(entry.programId)}" data-placement-id="regional-cta"><small class="ad-mark">［広告］</small>${entry.adHtml}</p></template></aside>`;
+}
+
+// 地域条件のある案件は専用の枠からだけ出す。
+export function renderLink(slug, links, config, articleId = '', placementId = 'body') {
   const entry = links[slug];
   if (!entry) throw new Error(`links.json に無い札です: [[link:${slug}]]`);
+  if (entry.eligiblePrefectures) return '';
   const label = escapeHtml(entry.label);
   if (entry.url) {
-    return `<a href="${escapeHtml(entry.url)}" rel="sponsored nofollow noopener" target="_blank" data-ev="ad_click">${label}</a><small class="ad-mark">［広告］</small>${entry.pixel ? `<img src="${escapeHtml(entry.pixel)}" width="1" height="1" alt="" class="ad-px">` : ''}`;
+    return `<a ${affiliateAttributes(entry, slug, articleId, placementId)}>${label}</a><small class="ad-mark">［広告］</small>${affiliatePixel(entry)}`;
   }
   return `<span class="link-pending" data-link="${escapeHtml(slug)}">${label}<small>${escapeHtml(config.linkPendingText)}</small></span>`;
 }
@@ -220,7 +262,9 @@ let siteUrlForDesk = '';
 let deskCtx = { pagePath: '', hasCompare: false, count: 0 };
 export function renderDesk(kind, config) {
   const d = config.localDesk;
-  if (!d || !d.url) throw new Error('site.config.json に localDesk.url がありません');
+  if (kind !== 'general' && kind !== 'pest') throw new Error(`未知の相談枠: ${kind}`);
+  if (kind === 'pest' || d?.enabled !== true) return '';
+  if (!d.url) throw new Error('site.config.json に localDesk.url がありません');
   const k = d[kind];
   if (!k) throw new Error(`[[desk:${kind}]] は general か pest です`);
   if (!/^https:\/\//.test(d.url)) throw new Error('localDesk.url は https で始めてください');
@@ -252,7 +296,7 @@ export function renderDesk(kind, config) {
     + `<p>${escapeHtml(d.offer)}</p>${brand}`
     + `<p class="desk-cta">${cta}</p>`
     + (d.reply ? `<p class="local-desk-reply">${escapeHtml(d.reply)}</p>` : '')
-    + (d.nearArea && kind === 'general' ? `<p class="local-desk-near"><strong>${escapeHtml(d.nearArea)}</strong>：${escapeHtml(d.nearLine)}</p>` : '')
+    + (d.nearArea ? `<p class="local-desk-near"><strong>${escapeHtml(d.nearArea)}</strong>：${escapeHtml(d.nearLine)}</p>` : '')
     + renderDeskExtras(d, siteUrlForDesk)
     + `<p class="local-desk-monitor">${escapeHtml(d.monitor)}</p></div>`
     + `<p class="local-desk-outside desk-out">${escapeHtml(k.outside || d.outside)} ${outLink}</p></aside>`;
@@ -260,12 +304,12 @@ export function renderDesk(kind, config) {
 
 function renderDeskExtras(d, siteUrl) {
   let out = '';
-  if (d.chat && d.chat.length) {
+  if (d.showUnverifiedExamples === true && d.chat?.length) {
     out += `<details class="desk-more"><summary>${escapeHtml(d.chatTitle)}</summary><div class="chat">`
       + d.chat.map((m) => `<p class="bubble ${m.who === 'you' ? 'you' : 'pro'}"><span class="who">${m.who === 'you' ? 'あなた' : '施工チーム'}</span>${escapeHtml(m.text)}</p>`).join('')
       + `</div><p class="small">${escapeHtml(d.chatNote)}</p></details>`;
   }
-  if (d.prices && d.prices.length) {
+  if (d.showUnverifiedExamples === true && d.prices?.length) {
     out += `<details class="desk-more"><summary>${escapeHtml(d.priceTitle)}</summary><table class="price-table"><thead><tr><th>困りごと</th><th>費用の目安</th></tr></thead><tbody>`
       + d.prices.map((p) => `<tr><td><a href="${escapeHtml(siteUrl + p.path)}">${escapeHtml(p.trouble)}</a></td><td>${escapeHtml(p.range)}</td></tr>`).join('')
       + `</tbody></table><p class="small">${escapeHtml(d.priceNote)}</p></details>`;
@@ -279,12 +323,14 @@ function renderDeskExtras(d, siteUrl) {
 }
 
 // 地域外の方への比較枠（ASP の業者紹介。URL は links.json の1行で差し替わる）。
-export function renderOutside(cluster, links, config) {
+export function renderOutside(cluster, links, config, articleId = '') {
+  if (String(cluster).includes('害獣')) return renderRegionalAffiliate('gaiju-kujo-gyosha', links, articleId);
+  if (HEATER_ARTICLES.includes(articleId)) return renderRegionalAffiliate('kyutouki-koukan', links, articleId);
   const o = config.outsideCompare;
   if (!o) return '';
   const key = Object.keys(o.byCluster).find((k) => String(cluster).includes(k));
   if (!key) return '';
-  const slugs = o.byCluster[key];
+  const slugs = o.byCluster[key].filter((slug) => !links[slug]?.eligiblePrefectures);
   const cmp = slugs.filter((s) => links[s] && links[s].url && links[s].compare).sort((a, b) => links[a].compare.rank - links[b].compare.rank);
   const rest = slugs.filter((s) => !cmp.includes(s));
   const nudge = o.nudge && o.nudge[key] ? `<p class="oc-nudge">${escapeHtml(o.nudge[key])}</p>` : '';
@@ -292,20 +338,24 @@ export function renderOutside(cluster, links, config) {
   if (cmp.length) {
     const rows = cmp.map((s, i) => {
       const e = links[s]; const c = e.compare;
-      const px = e.pixel ? `<img src="${escapeHtml(e.pixel)}" width="1" height="1" alt="" class="ad-px">` : '';
-      return `<tr${i === 0 ? ' class="oc-top"' : ''}><th scope="row">${escapeHtml(c.name)}<small class="ad-mark">［広告］</small></th><td data-l="受付">${escapeHtml(c.speed)}</td><td data-l="無料の範囲">${escapeHtml(c.free)}</td><td data-l="保証">${escapeHtml(c.warranty)}</td><td><a class="oc-btn" href="${escapeHtml(e.url)}" rel="sponsored nofollow noopener" target="_blank" data-ev="ad_click">${escapeHtml(c.cta)}</a>${px}</td></tr>`;
+      const px = affiliatePixel(e);
+      return `<tr${i === 0 ? ' class="oc-top"' : ''}><th scope="row">${escapeHtml(c.name)}<small class="ad-mark">［広告］</small></th><td data-l="受付">${escapeHtml(c.speed)}</td><td data-l="無料の範囲">${escapeHtml(c.free)}</td><td data-l="保証">${escapeHtml(c.warranty)}</td><td><a class="oc-btn" ${affiliateAttributes(e, s, articleId, 'comparison-table')}>${escapeHtml(c.cta)}</a>${px}</td></tr>`;
     }).join('');
     table = `<table class="oc-table"><thead><tr><th>サービス</th><th>受付</th><th>無料の範囲</th><th>保証</th><th></th></tr></thead><tbody>${rows}</tbody></table><p class="small">${escapeHtml(o.tableNote || '')}</p>`;
   }
-  const items = rest.map((slug) => `<li>${renderLink(slug, links, config)}</li>`).join('');
+  const items = rest.map((slug) => `<li>${renderLink(slug, links, config, articleId, 'comparison-list')}</li>`).join('');
   if (!table && !items) return '';
-  return `<aside class="outside-compare" id="compare"><h2>${escapeHtml(o.title)}</h2><p>${escapeHtml(o.lead)}</p>${nudge}${table}${items ? `<ul>${items}</ul>` : ''}</aside>`;
+  const multiple = cmp.length > 1;
+  const title = multiple ? o.title : '依頼先の情報';
+  const lead = multiple ? o.lead : (cmp.length ? '掲載先は1サービスです。対応条件をご確認ください。' : '');
+  return `<aside class="outside-compare" id="compare"><h2>${escapeHtml(title)}</h2>${lead ? `<p>${escapeHtml(lead)}</p>` : ''}${multiple ? nudge : ''}${table}${items ? `<ul>${items}</ul>` : ''}</aside>`;
 }
 
 const ICON_DIR = path.join(ROOT, 'node_modules', 'lucide-static', 'icons');
 function icon(name) { const f = path.join(ICON_DIR, `${name}.svg`); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').replace('<svg', '<svg class="ui-ic" aria-hidden="true"') : ''; }
 // [[steps]] 相談の流れ（3段）・[[pricecards]] 費用の目安カード
 export function renderSteps(config) {
+  if (config.localDesk?.enabled !== true) return '';
   // フォームが決まるまでは LINE だけの案内にする（無い入口を案内しない）。
   const hasForm = Boolean(config && config.localDesk && config.localDesk.formUrl);
   const send = hasForm ? ['message-circle', 'フォームかLINEで送る', '地域と困りごとを一言そえて。電話の折り返しも選べます'] : ['message-circle', 'LINEで送る', '地域と困りごとを一言そえて'];
@@ -313,6 +363,7 @@ export function renderSteps(config) {
   return `<ol class="ui-steps">${st.map(([ic, h, p], i) => `<li><span class="ui-num">${i + 1}</span>${icon(ic)}<strong>${h}</strong><span>${p}</span></li>`).join('')}</ol>`;
 }
 export function renderPriceCards(config, siteUrl) {
+  if (config.localDesk?.showUnverifiedExamples !== true) return '';
   const ps = (config.localDesk && config.localDesk.prices) || [];
   return `<div class="ui-prices">${ps.map((p) => `<a class="ui-price" href="${escapeHtml(siteUrl + p.path)}"><span class="ui-price-t">${escapeHtml(p.trouble)}</span><span class="ui-price-v">${escapeHtml(p.range)}</span></a>`).join('')}</div><p class="small">${escapeHtml(config.localDesk.priceNote)}</p>`;
 }
@@ -333,9 +384,11 @@ export function renderPlaceholders(html, links, config, siteUrl, ctx = {}) {
   out = out.replace(/\[\[photo:([^\]]*)\]\]/g, (_, spec) => renderPhoto(spec));
   out = out.replace(/<p>\s*\[\[steps\]\]\s*<\/p>/g, () => renderSteps(config));
   out = out.replace(/<p>\s*\[\[pricecards\]\]\s*<\/p>/g, () => renderPriceCards(config, siteUrl));
-  out = out.replace(/<p>\s*\[\[desk:([a-z]+)\]\]\s*<\/p>/g, (_, k) => renderDesk(k, config));
-  out = out.replace(/\[\[desk:([a-z]+)\]\]/g, (_, k) => renderDesk(k, config));
-  out = out.replace(/\[\[link:([a-z0-9-]+)\]\]/g, (_, slug) => renderLink(slug, links, config));
+  out = out.replace(/<p>\s*\[\[desk:([a-z]+)\]\]\s*<\/p>/g, (_, k) => ctx.isPest ? '' : renderDesk(k, config));
+  out = out.replace(/\[\[desk:([a-z]+)\]\]/g, (_, k) => ctx.isPest ? '' : renderDesk(k, config));
+  let linkIndex = 0;
+  out = out.replace(/\[\[link:([a-z0-9-]+)\]\]/g, (_, slug) =>
+    renderLink(slug, links, config, ctx.articleId || ctx.pagePath || 'home', `body-${++linkIndex}`));
   out = out.replace(/\[\[site:([^\]]*)\]\]/g, (_, p) => escapeHtml(renderSiteUrl(p, siteUrl)));
   // Markdown のリンク先 `[文](  [[site:xxx]]  )` に書くと marked が [ ] を %5B %5D にするので、その形も受ける。
   out = out.replace(/%5B%5Bsite:([^%"]*)%5D%5D/g, (_, p) => escapeHtml(renderSiteUrl(decodeURIComponent(p), siteUrl)));
@@ -538,7 +591,7 @@ export function renderArticleBody(article, links, config, siteUrl, extra = {}) {
     lastIdx = idx;
   }
   const leadHtml = lead.length ? `<div class="lead">${marked.parser(lead)}</div>` : '';
-  const outside = renderOutside(article.cluster, links, config);
+  const outside = renderOutside(article.cluster, links, config, article.slug);
   let out = leadHtml + (extra.pairHtml || '');
   for (const s of sections) {
     const meta = SECTION_CLASS[s.heading];
@@ -553,7 +606,7 @@ export function renderArticleBody(article, links, config, siteUrl, extra = {}) {
   out += renderFaq(article.faq);
   out += outside;
   out += renderTrust(config);
-  return renderPlaceholders(out, links, config, siteUrl, { pagePath: article.urlPath, hasCompare: Boolean(outside) });
+  return renderPlaceholders(out, links, config, siteUrl, { pagePath: article.urlPath, articleId: article.slug, hasCompare: outside.includes('id="compare"'), isPest: String(article.cluster).includes('害獣') });
 }
 
 // 解説記事と施工事例を、対で結ぶ一行。相手が公開されている時だけ出す。
@@ -653,7 +706,7 @@ ${PAGE_SCRIPT}
 // 追従ボタン：そのページの相談の枠へ飛ぶ。枠が無いページ（編集部・404 など）はトップの枠へ。
 export function renderSticky(config, siteUrl, page) {
   const d = config.localDesk;
-  if (!d || !d.url) return '';
+  if (d?.enabled !== true || !d.url || page.isPest) return '';
   const href = page.bodyHtml && page.bodyHtml.includes('id="consult"') ? '#consult' : `${siteUrl}#consult`;
   return `<a class="sticky-line" href="${escapeHtml(href)}" data-ev="sticky_cta">${escapeHtml(d.stickyLabel || d.button)}</a>`;
 }
@@ -662,25 +715,39 @@ export function renderSticky(config, siteUrl, page) {
 export function renderOperatorLine(config, siteUrl) {
   const op = config.operator;
   if (!op || !op.name) return '';
-  const desk = config.localDesk && config.localDesk.brand ? `（相談の窓口：${nameOk(config.localDesk.brandShort || config.localDesk.brand)}）` : '';
+  const desk = config.localDesk?.enabled === true && config.localDesk.brand ? `（相談の窓口：${nameOk(config.localDesk.brandShort || config.localDesk.brand)}）` : '';
   const privacy = config.showPrivacy ? `／<a href="${siteUrl}privacy/">個人情報と外部送信について</a>` : '';
   return `<p class="operator-line">運営：<a href="${siteUrl}${config.author.path}#operator">${nameOk(op.name)}</a>${desk}${privacy}</p>`;
 }
 
 // 地域の選択と、クリックの計測（GA4 の番号がある時だけ送る）。保存は読む人の端末の中だけ。
 // 保存できない端末や JavaScript が無い時も、地域の選択は CSS（:checked）で動く。覚えないだけ。
-export const PAGE_SCRIPT = `<script>(function(){var d=document,h=d.documentElement,K='sn-region-';h.className+=' js';
+export const PAGE_SCRIPT = `<script>(function(){var d=document,h=d.documentElement,K='sn-region-';if(h.hasAttribute('data-sn-script'))return;h.setAttribute('data-sn-script','');h.className+=' js';
 function ev(n,p){try{if(typeof gtag==='function')gtag('event',n,p)}catch(e){}}
 function get(k){try{return localStorage.getItem(K+k)}catch(e){return null}}
 function put(k,v){try{localStorage.setItem(K+k,v)}catch(e){}}
 function apply(desk,inp){var own=inp.getAttribute('data-own')==='1';desk.setAttribute('data-sel',own?'own':'out');if(desk.id==='consult')h.setAttribute('data-region',own?'own':'out')}
 [].forEach.call(d.querySelectorAll('.local-desk[data-desk]'),function(desk){var v=get(desk.getAttribute('data-desk'));if(!v||!/^[a-z0-9-]+$/.test(v))return;var inp=desk.querySelector('.rg-in[value="'+v+'"]');if(inp){inp.checked=true;apply(desk,inp)}});
 d.addEventListener('change',function(e){var t=e.target;if(!t||!t.classList||!t.classList.contains('rg-in'))return;var desk=t.closest('.local-desk');if(!desk)return;put(desk.getAttribute('data-desk'),t.value);apply(desk,t);ev('region_select',{region:t.value})});
-d.addEventListener('click',function(e){var t=e.target&&e.target.closest?e.target.closest('[data-ev]'):null;if(t)ev(t.getAttribute('data-ev'),{page_path:location.pathname})});
+d.addEventListener('change',function(e){
+  var input=e.target;
+  if(!input||!input.matches||!input.matches('[data-affiliate-prefecture],[data-affiliate-mainland]'))return;
+  var region=input.closest('[data-affiliate-region]');
+  var select=region.querySelector('[data-affiliate-prefecture]'),check=region.querySelector('[data-affiliate-mainland]');
+  var slot=region.querySelector('[data-affiliate-slot]');
+  var eligible=Boolean(select.value)&&Array.from(select.options).some(function(option){return option.value===select.value});
+  if(check&&input===select){check.checked=false;check.closest('[data-affiliate-island-check]').hidden=!eligible}
+  slot.replaceChildren();
+  if(eligible&&(!check||check.checked))slot.append(region.querySelector('template').content.cloneNode(true));
+});
+function handleClick(e){var middle=e.type==='auxclick'&&e.button===1;if(e.defaultPrevented||(!middle&&e.button!==0))return;var link=e.target&&e.target.closest?e.target.closest('a'):null;if(!link)return;var t=link.closest('[data-ev]');if(!t)return;
+var name=t.getAttribute('data-ev');if(name==='affiliate_click'){var p={article_id:t.dataset.articleId,program_id:t.dataset.programId,placement_id:t.dataset.placementId};if(p.article_id&&p.program_id&&p.placement_id)ev(name,p)}else if(!middle){ev(name,{page_path:location.pathname})}}
+d.addEventListener('click',handleClick);d.addEventListener('auxclick',function(e){if(e.button===1)handleClick(e)});
 var s=d.querySelector('.sticky-line'),c=d.getElementById('consult');if(s&&c&&'IntersectionObserver' in window)new IntersectionObserver(function(es){es.forEach(function(e){s.classList.toggle('is-hidden',e.isIntersecting)})}).observe(c);})();</script>`;
 
 function ga4Snippet(id) {
-  const safe = escapeHtml(id);
+  if (typeof id !== 'string' || !/^G-[A-Z0-9]+$/.test(id)) throw new Error('GA4 の測定IDは G- で始まる英大文字・数字です');
+  const safe = id;
   return `<script async src="https://www.googletagmanager.com/gtag/js?id=${safe}"></script>
 <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${safe}');</script>`;
 }
@@ -724,6 +791,7 @@ export function buildArticlePage(article, { config, links, siteUrl, cases = [] }
   };
   const page = {
     kind: 'article',
+    isPest: String(article.cluster).includes('害獣'),
     title: article.title,
     description: article.description,
     date: article.date,
@@ -734,6 +802,9 @@ export function buildArticlePage(article, { config, links, siteUrl, cases = [] }
     jsonLd: [articleLd, faqJsonLd(article.faq), breadcrumb],
   };
   const html = renderLayout({ config, siteUrl, page });
+  if (page.isPest && /720lnuik|(?:line\.me|lin\.ee)\/|line:\/\/|class="sticky-line"/i.test(html)) {
+    throw new Error(`${article.sourceFile}: 害獣記事に自社相談への導線があります`);
+  }
   return { html, outFile: path.join('articles', article.slug, 'index.html'), charCount: countChars(stripTags(bodyHtml.replace(/<aside[\s\S]*?<\/aside>/g, "")) + article.title) };
 }
 
