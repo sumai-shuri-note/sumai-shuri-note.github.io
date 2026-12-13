@@ -586,31 +586,41 @@ test('LINE・フォームの入口は、地域を選んだ後に出る枠の中�
 test('広告枠は1案件を複数社と案内せず、地域条件のある広告は有効化されるまで出ない', () => {
   assert.match(renderOutside('内装', links, config, 'sample'), /掲載先は1サービス/);
   assert.doesNotMatch(renderOutside('内装', links, config, 'sample'), /複数社/);
-  const regionalPrograms = articles.map((article) => ({
-    article,
-    entry: article.cluster.includes('害獣') ? links['gaiju-kujo-gyosha']
-      : /^kyutouki-/.test(article.slug) ? links['kyutouki-koukan'] : null,
-  })).filter(({ entry }) => entry);
-  for (const { article, entry } of regionalPrograms) {
-    const page = read(path.join(DIST, article.urlPath, 'index.html'));
-    assert.doesNotMatch(page.split('<template>')[0], /px\.a8\.net|720lnuik/);
-    if (!entry.adHtml || !entry.eligiblePrefectures.length) {
-      assert.doesNotMatch(page, /data-affiliate-region>/);
-      continue;
+  const targets = {
+    'articles/gaiju-kujo-hiyou-souba/': ['gaiju-kujo-gyosha', 'nezumi-kujo-gyosha'],
+    'articles/nezumi-tenjoura-oto/': ['gaiju-kujo-gyosha', 'nezumi-kujo-gyosha'],
+    'articles/yaneura-ashioto-hakubishin/': ['gaiju-kujo-gyosha', 'nezumi-kujo-gyosha'],
+    'articles/kyutouki-oyu-denai/': ['kyutouki-koukan', 'sol-life'],
+    'articles/kyutouki-koukan-hiyou/': ['kyutouki-koukan', 'sol-life'],
+    'articles/gaiheki-tosou-hiyou-30tsubo/': ['gaiheki-tosou-hikaku'],
+    'cases/yane-tosou/': ['gaiheki-tosou-hikaku'],
+  };
+  const regional = Object.values(links).filter((entry) => entry.eligiblePrefectures?.length);
+  const urls = [...read(path.join(DIST, 'sitemap.xml')).matchAll(/<loc>([^<]+)<\/loc>/g)];
+  assert.equal(urls.length, 35);
+  for (const [, url] of urls) {
+    const pathname = new URL(url).pathname.slice(1);
+    const page = read(path.join(DIST, pathname, 'index.html'));
+    const keys = targets[pathname] || [];
+    const templates = [...page.matchAll(/<template data-affiliate-prefectures="([^"]+)"([^>]*)>(.*?)<\/template>/g)];
+    assert.equal(templates.length, keys.length, pathname);
+    const outsideTemplates = page.replaceAll(/<template[\s\S]*?<\/template>/g, '');
+    for (const entry of regional) {
+      assert.ok(!outsideTemplates.includes(entry.adHtml), pathname);
+      if (entry.reserveAdHtml) assert.ok(!page.includes(entry.reserveAdHtml), pathname);
+      assert.equal(page.includes(entry.adHtml), keys.some((key) => links[key] === entry), pathname);
     }
-    assert.ok(page.includes(entry.adHtml), `${article.slug}: A8広告HTMLの原文`);
-    const options = [...page.matchAll(/<option value="([^"]+)">/g)].map((option) => option[1]);
-    assert.deepEqual(options, entry.eligiblePrefectures, `${article.slug}: 対象都道府県`);
-    assert.ok(page.includes(`data-article-id="${article.slug}" data-program-id="${entry.programId}" data-placement-id="regional-cta"`));
-    if (entry.programId === 's00000015892034') {
-      assert.deepEqual(options, ['東京都', '神奈川県']);
-      assert.match(page, /※対象エリア：東京都・神奈川県（離島を除く）/);
-      assert.match(page, /data-affiliate-island-check hidden/);
-      assert.match(page, /data-affiliate-mainland/);
-    } else {
-      assert.equal(options.length, 47);
-      assert.doesNotMatch(page, /data-affiliate-island-check hidden/);
-    }
+    keys.forEach((key, index) => {
+      const entry = links[key];
+      const [, regions, attributes, contents] = templates[index];
+      assert.deepEqual(regions.split(' '), entry.eligiblePrefectures);
+      assert.equal(attributes.includes('data-affiliate-exclude-islands'), Boolean(entry.excludeIslands));
+      assert.ok(contents.includes(entry.adHtml), pathname);
+      const articleId = pathname.split('/')[1];
+      const placement = key === 'nezumi-kujo-gyosha' ? 'regional-comparison-cta' : 'regional-cta';
+      assert.ok(contents.includes(`data-article-id="${articleId}" data-program-id="${entry.programId}" data-placement-id="${placement}"`));
+    });
+    assert.doesNotMatch(page, /75SPPU\+410U\+60OXE/);
   }
 
   const originalAd = '<a href="https://px.a8.net/svt/ejp?a8mat=TEST" rel="nofollow">広告テキスト</a>\n<img src="https://www12.a8.net/0.gif?a8mat=TEST" width="1" height="1" alt="">';
@@ -626,13 +636,25 @@ test('広告枠は1案件を複数社と案内せず、地域条件のある広�
   assert.match(html, /<option value="東京都">東京都<\/option>/);
   assert.match(html, /<option value="神奈川県">神奈川県<\/option>/);
   assert.doesNotMatch(html, /埼玉県/);
-  assert.doesNotMatch(html.split('<template>')[0], /px\.a8\.net|\.gif/);
+  assert.doesNotMatch(html.replaceAll(/<template[\s\S]*?<\/template>/g, ''), /px\.a8\.net|\.gif/);
   assert.match(html, /data-program-id="s00000015892034" data-placement-id="regional-cta"/);
   assert.doesNotMatch(renderOutside('水回り', seed, config, 'toilet-tsumari-jibunde'), /a8mat=TEST/);
   assert.equal(renderLink('kyutouki-koukan', seed, config, 'sample'), '');
   assert.ok(html.includes(originalAd), '提供された広告HTMLをそのまま出す');
   seed['kyutouki-koukan'].adHtml = originalAd.replace('0.gif?a8mat=TEST', '0.gif?a8mat=OTHER');
   assert.throws(() => renderOutside('水回り', seed, config, 'kyutouki-oyu-denai'), /A8通常広告用HTML/);
+});
+
+test('ヌリカエの2ページでは、広告枠内で申込後の電話と施工会社紹介の流れを案内する', () => {
+  for (const url of ['articles/gaiheki-tosou-hiyou-30tsubo', 'cases/yane-tosou']) {
+    const page = read(path.join(DIST, url, 'index.html'));
+    const program = page.match(/data-program-id="s00000018795001"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
+    assert.match(program, /申込後、専門アドバイザーから電話.*条件に合う施工会社が見つかった場合に紹介/, url);
+    assert.doesNotMatch(page, /火災保険|電話連絡なし|電話なし|WEBだけで診断|AIで算出|半額/iu, url);
+  }
+  const estimate = read(path.join(DIST, 'articles', 'gaiheki-tosou-hiyou-30tsubo', 'index.html'));
+  assert.match(estimate, /80万〜120万円で、中央値は100万円/);
+  assert.doesNotMatch(estimate, /50万円.{0,30}値引き/);
 });
 
 test('GA4 の計測IDは任意で、広告クリックは遷移を止めず1回だけ送る', () => {
@@ -676,6 +698,75 @@ test('GA4 の計測IDは任意で、広告クリックは遷移を止めず1回�
   }]);
   listeners.get('auxclick')({ ...click, button: 1, type: 'auxclick' });
   assert.equal(events.length, 2);
+});
+
+test('関東の害獣広告は比較枠を出し入れしても主枠を維持し、2社のクリックを別々に計測する', () => {
+  const listeners = new Map();
+  const events = [];
+  const page = read(path.join(DIST, 'articles', 'nezumi-tenjoura-oto', 'index.html'));
+  const templates = [...page.matchAll(/<template data-affiliate-prefectures="([^"]+)"([^>]*)><section[^>]*data-article-id="([^"]+)" data-program-id="([^"]+)" data-placement-id="([^"]+)"/g)]
+    .map(([, regions, attributes, articleId, programId, placementId]) => ({
+      dataset: { affiliatePrefectures: regions },
+      hasAttribute: (name) => attributes.includes(name),
+      nextElementSibling: {
+        firstElementChild: null,
+        append(node) { this.firstElementChild = node; },
+        replaceChildren() { this.firstElementChild = null; },
+      },
+      content: { cloneNode: () => ({
+        dataset: { articleId, programId, placementId },
+        getAttribute: () => 'affiliate_click',
+      }) },
+    }));
+  assert.equal(templates.length, 2);
+  const islandCheck = { hidden: true };
+  const select = { value: '東京都' };
+  const checkbox = { checked: false };
+  const section = {
+    querySelector: (selector) => selector === '[data-affiliate-prefecture]' ? select : checkbox,
+    querySelectorAll: () => templates,
+  };
+  select.matches = checkbox.matches = () => true;
+  select.closest = () => section;
+  checkbox.closest = (selector) => selector === '[data-affiliate-region]' ? section : islandCheck;
+  const document = {
+    documentElement: { hasAttribute: () => false, setAttribute() {} },
+    querySelectorAll: () => [], querySelector: () => null, getElementById: () => null,
+    addEventListener: (name, listener) => listeners.set(name, listener),
+  };
+  vm.runInNewContext(PAGE_SCRIPT.replace(/^<script>|<\/script>$/g, ''), { document, gtag: (...args) => events.push(args) });
+  const change = listeners.get('change');
+  change({ target: select });
+  const primary = templates[0].nextElementSibling.firstElementChild;
+  assert.ok(primary);
+  assert.equal(templates[1].nextElementSibling.firstElementChild, null);
+  assert.equal(islandCheck.hidden, false);
+  checkbox.checked = true;
+  change({ target: checkbox });
+  assert.equal(templates[0].nextElementSibling.firstElementChild, primary);
+  const comparison = templates[1].nextElementSibling.firstElementChild;
+  assert.ok(comparison);
+  for (const card of [primary, comparison]) {
+    listeners.get('click')({ type: 'click', button: 0, target: { closest: () => ({ closest: () => card }) } });
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(events)), [
+    ['event', 'affiliate_click', { article_id: 'nezumi-tenjoura-oto', program_id: 's00000015223006', placement_id: 'regional-cta' }],
+    ['event', 'affiliate_click', { article_id: 'nezumi-tenjoura-oto', program_id: 's00000022082001', placement_id: 'regional-comparison-cta' }],
+  ]);
+  checkbox.checked = false;
+  change({ target: checkbox });
+  assert.equal(templates[0].nextElementSibling.firstElementChild, primary);
+  assert.equal(templates[1].nextElementSibling.firstElementChild, null);
+  for (const prefecture of ['鳥取県', '愛媛県', '香川県', '北海道']) {
+    select.value = prefecture;
+    change({ target: select });
+    assert.ok(templates[0].nextElementSibling.firstElementChild);
+    assert.equal(templates[1].nextElementSibling.firstElementChild, null);
+    assert.equal(islandCheck.hidden, true);
+  }
+  select.value = '';
+  change({ target: select });
+  assert.ok(templates.every((template) => !template.nextElementSibling.firstElementChild));
 });
 
 test('正規のURLは設定の1か所（siteUrl）で決まり、環境変数で上書きできる', () => {

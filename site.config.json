@@ -174,17 +174,11 @@
         "suidou-shuri-gyosha",
         "reform-ikkatsu"
       ],
-      "害獣": [
-        "gaiju-kujo-gyosha",
-        "nezumi-kujo-gyosha"
-      ],
       "窓": [
         "mado-reform-gyosha",
-        "reform-ikkatsu",
-        "gaiheki-tosou-hikaku"
+        "reform-ikkatsu"
       ],
       "外壁": [
-        "gaiheki-tosou-hikaku",
         "reform-ikkatsu"
       ]
     },

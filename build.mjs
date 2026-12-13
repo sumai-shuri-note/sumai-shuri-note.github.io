@@ -163,6 +163,7 @@ export function loadLinks(file = PATHS.links) {
 // ---------- 札（placeholder）の置き換え ----------
 
 const PREFECTURES = '北海道 青森県 岩手県 宮城県 秋田県 山形県 福島県 茨城県 栃木県 群馬県 埼玉県 千葉県 東京都 神奈川県 新潟県 富山県 石川県 福井県 山梨県 長野県 岐阜県 静岡県 愛知県 三重県 滋賀県 京都府 大阪府 兵庫県 奈良県 和歌山県 鳥取県 島根県 岡山県 広島県 山口県 徳島県 香川県 愛媛県 高知県 福岡県 佐賀県 長崎県 熊本県 大分県 宮崎県 鹿児島県 沖縄県'.split(' ');
+const PEST_ARTICLES = ['gaiju-kujo-hiyou-souba', 'nezumi-tenjoura-oto', 'yaneura-ashioto-hakubishin'];
 const HEATER_ARTICLES = ['kyutouki-koukan-hiyou', 'kyutouki-oyu-denai'];
 
 function affiliateAttributes(entry, slug, articleId, placementId) {
@@ -173,10 +174,8 @@ function affiliatePixel(entry) {
   return entry.pixel ? `<img src="${escapeHtml(entry.pixel)}" width="1" height="1" alt="" class="ad-px">` : '';
 }
 
-function renderRegionalAffiliate(slug, links, articleId) {
-  const entry = links[slug];
-  const areas = entry?.eligiblePrefectures;
-  if (!entry?.adHtml || !entry.programId || !areas?.length) return '';
+function renderRegionalAd(slug, entry, articleId) {
+  const areas = entry.eligiblePrefectures;
   // A8が提供する通常広告用のテキスト素材を、HTMLのまま出す。
   const tags = entry.adHtml.match(/^\s*<a\b([^<>]*)>[^<>]+<\/a>\s*<img\b([^<>]*)>\s*$/i);
   const readAttribute = (attrs, name) => attrs.match(new RegExp(`(?:^|\\s)${name}\\s*=\\s*(["'])((?:(?!\\1).)*)\\1`, 'i'))?.[2]?.replaceAll('&amp;', '&');
@@ -192,15 +191,27 @@ function renderRegionalAffiliate(slug, links, articleId) {
   if (new Set(areas).size !== areas.length || !areas.every((area) => PREFECTURES.includes(area))) {
     throw new Error(`links.json: ${slug} の対象都道府県を確認してください`);
   }
-  const areaNote = entry.excludeIslands
-    ? `<p>※対象エリア：${areas.join('・')}（離島を除く）</p>` : '';
-  const islandCheck = entry.excludeIslands
+  const areaNote = entry.areaNote || (entry.excludeIslands ? `※対象エリア：${areas.join('・')}（離島を除く）` : '');
+  const placementId = slug === 'nezumi-kujo-gyosha' ? 'regional-comparison-cta' : 'regional-cta';
+  return `<template data-affiliate-prefectures="${areas.join(' ')}"${entry.excludeIslands ? ' data-affiliate-exclude-islands' : ''}>`
+    + `<section data-affiliate-link data-ev="affiliate_click" data-article-id="${escapeHtml(articleId)}" data-program-id="${escapeHtml(entry.programId)}" data-placement-id="${placementId}">`
+    + (entry.description ? `<p>${escapeHtml(entry.description)}</p>` : '')
+    + (areaNote ? `<p>${escapeHtml(areaNote)}</p>` : '')
+    + `<p><small class="ad-mark">［広告］</small>${entry.adHtml}</p></section></template><div data-affiliate-slot></div>`;
+}
+
+function renderRegionalAffiliates(slugs, links, articleId) {
+  const configured = slugs.map((slug) => [slug, links[slug]])
+    .filter(([, entry]) => entry?.adHtml && entry.programId && entry.eligiblePrefectures?.length);
+  if (!configured.length) return '';
+  const ads = configured.map(([slug, entry]) => renderRegionalAd(slug, entry, articleId));
+  const areas = PREFECTURES.filter((area) => configured.some(([, entry]) => entry.eligiblePrefectures.includes(area)));
+  const islandCheck = configured.some(([, entry]) => entry.excludeIslands)
     ? '<div data-affiliate-island-check hidden><label><input type="checkbox" autocomplete="off" data-affiliate-mainland> 工事先は離島ではありません</label></div>' : '';
-  return `<aside class="outside-compare" data-affiliate-region><h2>対応地域の依頼先</h2><p>掲載先は1サービスです。申込前に対応条件を確認してください。</p>${areaNote}`
+  return `<aside class="outside-compare" data-affiliate-region><h2>対応地域の依頼先</h2><p>申込前に対応条件を確認してください。</p>`
     + `<label>工事先の都道府県 <select autocomplete="off" data-affiliate-prefecture><option value="">選択してください</option>`
     + areas.map((area) => `<option value="${area}">${area}</option>`).join('')
-    + `<option value="">上記以外</option></select></label>${islandCheck}<div data-affiliate-slot aria-live="polite"></div>`
-    + `<template><p data-affiliate-link data-ev="affiliate_click" data-article-id="${escapeHtml(articleId)}" data-program-id="${escapeHtml(entry.programId)}" data-placement-id="regional-cta"><small class="ad-mark">［広告］</small>${entry.adHtml}</p></template></aside>`;
+    + `<option value="">上記以外</option></select></label>${islandCheck}<div aria-live="polite">${ads.join('')}</div></aside>`;
 }
 
 // 地域条件のある案件は専用の枠からだけ出す。
@@ -324,8 +335,9 @@ function renderDeskExtras(d, siteUrl) {
 
 // 地域外の方への比較枠（ASP の業者紹介。URL は links.json の1行で差し替わる）。
 export function renderOutside(cluster, links, config, articleId = '') {
-  if (String(cluster).includes('害獣')) return renderRegionalAffiliate('gaiju-kujo-gyosha', links, articleId);
-  if (HEATER_ARTICLES.includes(articleId)) return renderRegionalAffiliate('kyutouki-koukan', links, articleId);
+  if (PEST_ARTICLES.includes(articleId)) return renderRegionalAffiliates(['gaiju-kujo-gyosha', 'nezumi-kujo-gyosha'], links, articleId);
+  if (HEATER_ARTICLES.includes(articleId)) return renderRegionalAffiliates(['kyutouki-koukan', 'sol-life'], links, articleId);
+  if (articleId === 'gaiheki-tosou-hiyou-30tsubo') return renderRegionalAffiliates(['gaiheki-tosou-hikaku'], links, articleId);
   const o = config.outsideCompare;
   if (!o) return '';
   const key = Object.keys(o.byCluster).find((k) => String(cluster).includes(k));
@@ -734,11 +746,18 @@ d.addEventListener('change',function(e){
   if(!input||!input.matches||!input.matches('[data-affiliate-prefecture],[data-affiliate-mainland]'))return;
   var region=input.closest('[data-affiliate-region]');
   var select=region.querySelector('[data-affiliate-prefecture]'),check=region.querySelector('[data-affiliate-mainland]');
-  var slot=region.querySelector('[data-affiliate-slot]');
-  var eligible=Boolean(select.value)&&Array.from(select.options).some(function(option){return option.value===select.value});
-  if(check&&input===select){check.checked=false;check.closest('[data-affiliate-island-check]').hidden=!eligible}
-  slot.replaceChildren();
-  if(eligible&&(!check||check.checked))slot.append(region.querySelector('template').content.cloneNode(true));
+  var templates=Array.from(region.querySelectorAll('template[data-affiliate-prefectures]'));
+  function eligible(template){return Boolean(select.value)&&template.dataset.affiliatePrefectures.split(' ').includes(select.value)}
+  if(check&&input===select){
+    check.checked=false;
+    check.closest('[data-affiliate-island-check]').hidden=!templates.some(function(template){return eligible(template)&&template.hasAttribute('data-affiliate-exclude-islands')});
+  }
+  templates.forEach(function(template){
+    var slot=template.nextElementSibling;
+    var show=eligible(template)&&(!template.hasAttribute('data-affiliate-exclude-islands')||Boolean(check&&check.checked));
+    if(show&&!slot.firstElementChild)slot.append(template.content.cloneNode(true));
+    if(!show&&slot.firstElementChild)slot.replaceChildren();
+  });
 });
 function handleClick(e){var middle=e.type==='auxclick'&&e.button===1;if(e.defaultPrevented||(!middle&&e.button!==0))return;var link=e.target&&e.target.closest?e.target.closest('a'):null;if(!link)return;var t=link.closest('[data-ev]');if(!t)return;
 var name=t.getAttribute('data-ev');if(name==='affiliate_click'){var p={article_id:t.dataset.articleId,program_id:t.dataset.programId,placement_id:t.dataset.placementId};if(p.article_id&&p.program_id&&p.placement_id)ev(name,p)}else if(!middle){ev(name,{page_path:location.pathname})}}
@@ -895,7 +914,9 @@ export function buildCasePage(caseItem, { config, links, siteUrl, siteUpdated, a
   const pairHtml = pa ? renderPairLink('この事例の費用と判断の解説', pa.title, siteUrl + pa.urlPath) : '';
   const faqHtml = caseItem.faq ? renderFaq(caseItem.faq) : '';
   const backLink = `<p class="case-back"><a href="${siteUrl}cases/">← 施工事例の一覧へ</a></p>`;
-  const bodyHtml = `${meta}${pairHtml}${bodyInner}${faqHtml}${renderTrust(config)}${backLink}`;
+  const outside = caseItem.slug === 'yane-tosou'
+    ? renderRegionalAffiliates(['gaiheki-tosou-hikaku'], links, caseItem.slug) : '';
+  const bodyHtml = `${meta}${pairHtml}${bodyInner}${faqHtml}${outside}${renderTrust(config)}${backLink}`;
   const ld = {
     '@context': 'https://schema.org',
     '@type': 'Article',
