@@ -205,7 +205,7 @@ function renderRegionalAd(slug, entry, articleId) {
 
 function renderRegionalAffiliates(slugs, links, articleId) {
   const configured = slugs.map((slug) => [slug, links[slug]])
-    .filter(([, entry]) => entry?.adHtml && entry.programId && entry.eligiblePrefectures?.length);
+    .filter(([, entry]) => entry?.approved !== false && entry?.adHtml && entry.programId && entry.eligiblePrefectures?.length);
   if (!configured.length) return '';
   const ads = configured.map(([slug, entry]) => renderRegionalAd(slug, entry, articleId));
   const areas = PREFECTURES.filter((area) => configured.some(([, entry]) => entry.eligiblePrefectures.includes(area)));
@@ -221,7 +221,7 @@ function renderRegionalAffiliates(slugs, links, articleId) {
 export function renderLink(slug, links, config, articleId = '', placementId = 'body') {
   const entry = links[slug];
   if (!entry) throw new Error(`links.json に無い札です: [[link:${slug}]]`);
-  if (entry.eligiblePrefectures) return '';
+  if (entry.approved === false || entry.eligiblePrefectures) return '';
   const label = escapeHtml(entry.label);
   if (entry.url) {
     return `<a ${affiliateAttributes(entry, slug, articleId, placementId)}>${label}</a><small class="ad-mark">［広告］</small>${affiliatePixel(entry)}`;
@@ -350,8 +350,11 @@ export function renderOutside(cluster, links, config, articleId = '') {
   if (!o) return '';
   const key = Object.keys(o.byCluster).find((k) => String(cluster).includes(k));
   if (!key) return '';
-  const slugs = o.byCluster[key].filter((slug) => !links[slug]?.eligiblePrefectures);
-  const cmp = slugs.filter((s) => links[s] && links[s].url && links[s].compare).sort((a, b) => links[a].compare.rank - links[b].compare.rank);
+  const slugs = o.byCluster[key].filter((slug) => {
+    const entry = links[slug];
+    return entry?.url && entry.approved !== false && !entry.eligiblePrefectures;
+  });
+  const cmp = slugs.filter((s) => links[s].compare).sort((a, b) => links[a].compare.rank - links[b].compare.rank);
   const rest = slugs.filter((s) => !cmp.includes(s));
   const nudge = o.nudge && o.nudge[key] ? `<p class="oc-nudge">${escapeHtml(o.nudge[key])}</p>` : '';
   let table = '';
@@ -688,7 +691,7 @@ export function renderLayout({ config, siteUrl, page }) {
     ? `<span>公開日：<time datetime="${page.date}">${formatDateJa(page.date)}</time></span><span>最終更新日：<time datetime="${page.updated}">${formatDateJa(page.updated)}</time></span>`
     : `<span>最終更新日：<time datetime="${page.updated}">${formatDateJa(page.updated)}</time></span>`;
 
-  const showAdDisclosure = page.showAdDisclosure !== false;
+  const showAdDisclosure = page.bodyHtml.includes('data-ev="affiliate_click"');
   const h1 = page.isHome ? `<h1>${escapeHtml(config.tagline)}</h1>` : `<h1>${escapeHtml(page.title)}</h1>`;
 
   return `<!doctype html>
@@ -822,7 +825,6 @@ export function buildArticlePage(article, { config, links, siteUrl, cases = [] }
     kind: 'article',
     isPest: String(article.cluster).includes('害獣'),
     suppressSticky: isTermite || NO_COMPARISON_ARTICLES.includes(article.slug),
-    showAdDisclosure: !isTermite || bodyHtml.includes('<section data-affiliate-link '),
     title: article.title,
     description: article.description,
     date: article.date,
