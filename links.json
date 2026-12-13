@@ -391,6 +391,33 @@
     ],
     "description": "外壁・屋根塗装の相談受付サービスです。申込後、専門アドバイザーから電話があり、建物の状況や予算、希望時期を伺います。条件に合う施工会社が見つかった場合に紹介を受け、現地調査と見積もりを依頼できます。"
   },
+  "shiroari-110": {
+    "label": "シロアリ110番",
+    "kind": "業者紹介",
+    "programId": "s00000015223003",
+    "approved": false,
+    "adHtml": "",
+    "eligiblePrefectures": [],
+    "placementId": "termite-shiroari-110-cta"
+  },
+  "az-support-shiroari": {
+    "label": "アズサポート シロアリ",
+    "kind": "業者紹介",
+    "programId": "s00000015223039",
+    "approved": false,
+    "adHtml": "",
+    "eligiblePrefectures": [],
+    "placementId": "termite-az-support-cta"
+  },
+  "cats-shiroari": {
+    "label": "シロアリ駆除のキャッツ",
+    "kind": "業者紹介",
+    "programId": "s00000024422001",
+    "approved": false,
+    "adHtml": "",
+    "eligiblePrefectures": [],
+    "placementId": "termite-cats-cta"
+  },
   "crack-scale": {
     "label": "クラックスケール",
     "kind": "物販",

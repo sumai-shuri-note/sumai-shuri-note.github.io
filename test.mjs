@@ -21,7 +21,7 @@ import { execFileSync } from 'node:child_process';
 import {
   NAME_OK_PAGES, NAME_OK_SOURCES, stripNameOk,
   allowedNames, allowedHosts, assertClean, assertSiteUrlSource, loadCases, photoRefs,
-  buildFormUrl, renderDesk, renderOutside, renderLayout, resolveSiteUrl, PREVIEW_DIST, PAGE_SCRIPT,
+  buildFormUrl, buildArticlePage, renderDesk, renderOutside, renderLayout, resolveSiteUrl, PREVIEW_DIST, PAGE_SCRIPT,
   PATHS,
   REQUIRED_HEADINGS,
   build,
@@ -43,6 +43,11 @@ const DIST = PATHS.dist;
 const config = loadConfig();
 const links = loadLinks();
 const articles = loadArticles();
+const TERMITE_ARTICLES = [
+  'shiroari-kujo-hiyou-mitsumori',
+  'shiroari-yukashita-tenken',
+  'ie-haneari-shiroari-tenken',
+];
 
 const CHAR_MIN = 1200;
 const CHAR_MAX = 2000;
@@ -100,7 +105,11 @@ test('全 HTML に広告表記・著者欄・最終更新日・canonical・viewp
   for (const f of files) {
     const html = read(f);
     const rel = path.relative(DIST, f);
-    assert.match(html, /<body>\s*<p class="pr-banner">広告（アフィリエイト広告を利用しています）<\/p>/, `${rel}: ページの先頭に広告表記`);
+    if (TERMITE_ARTICLES.some((slug) => rel === path.join('articles', slug, 'index.html'))) {
+      assert.doesNotMatch(html, /class="pr-banner"|広告（アフィリエイト広告を利用しています）/, `${rel}: 広告非掲載時の表示`);
+    } else {
+      assert.match(html, /<body>\s*<p class="pr-banner">広告（アフィリエイト広告を利用しています）<\/p>/, `${rel}: ページの先頭に広告表記`);
+    }
     assert.doesNotMatch(html, /東証|上場企業|上場会社|株式上場|顧客満足度\s*(?:[NＮ][oＯｏ][.．]?\s*)?[1１]|地域最安|最安値/i, `${rel}: 禁止訴求`);
     assert.ok(!html.includes(links['kyutouki-koukan'].reserveAdHtml), `${rel}: 予備素材は非掲載`);
     assert.ok(html.includes(config.author.line), `${rel}: 著者欄`);
@@ -157,7 +166,9 @@ test('記事の HTML に Article の構造化データと二択の型がある',
     assert.ok(html.includes('class="choice choice-diy"'), `${a.slug}: 自分でやる枠`);
     assert.ok(html.includes('class="choice choice-hire"'), `${a.slug}: 頼む枠`);
     assert.ok(html.includes('class="hitokoto"'), `${a.slug}: 現場の一言`);
-    assert.ok(html.includes('価格は記事作成時点のものです'), `${a.slug}: 価格の注意書き`);
+    if (!TERMITE_ARTICLES.includes(a.slug)) {
+      assert.ok(html.includes('価格は記事作成時点のものです'), `${a.slug}: 価格の注意書き`);
+    }
     assert.ok(html.includes('<div class="lead">'), `${a.slug}: リード`);
     assert.ok(!/\[\[[^\]]*\]\]/.test(html), `${a.slug}: 札が残っていない`);
     assert.ok(html.includes('<meta property="og:type" content="article">'), `${a.slug}: og:type`);
@@ -597,7 +608,7 @@ test('広告枠は1案件を複数社と案内せず、地域条件のある広�
   };
   const regional = Object.values(links).filter((entry) => entry.eligiblePrefectures?.length);
   const urls = [...read(path.join(DIST, 'sitemap.xml')).matchAll(/<loc>([^<]+)<\/loc>/g)];
-  assert.equal(urls.length, 35);
+  assert.equal(urls.length, 38);
   for (const [, url] of urls) {
     const pathname = new URL(url).pathname.slice(1);
     const page = read(path.join(DIST, pathname, 'index.html'));
@@ -643,6 +654,60 @@ test('広告枠は1案件を複数社と案内せず、地域条件のある広�
   assert.ok(html.includes(originalAd), '提供された広告HTMLをそのまま出す');
   seed['kyutouki-koukan'].adHtml = originalAd.replace('0.gif?a8mat=TEST', '0.gif?a8mat=OTHER');
   assert.throws(() => renderOutside('水回り', seed, config, 'kyutouki-oyu-denai'), /A8通常広告用HTML/);
+});
+
+test('シロアリ3記事は一覧・正規URL・内部リンクに出し、未承認広告を出さない', () => {
+  const sitemap = read(path.join(DIST, 'sitemap.xml'));
+  const index = read(path.join(DIST, 'index.html'));
+  const graphs = [
+    ['shiroari-yukashita-tenken'],
+    ['ie-haneari-shiroari-tenken', 'shiroari-kujo-hiyou-mitsumori'],
+    ['shiroari-yukashita-tenken', 'shiroari-kujo-hiyou-mitsumori'],
+  ];
+  TERMITE_ARTICLES.forEach((slug, n) => {
+    const page = read(path.join(DIST, 'articles', slug, 'index.html'));
+    const url = config.siteUrl + 'articles/' + slug + '/';
+    assert.ok(index.includes(`href="${url}"`), slug);
+    assert.ok(sitemap.includes(`<loc>${url}</loc>`), slug);
+    assert.ok(page.includes(`<link rel="canonical" href="${url}">`), slug);
+    assert.doesNotMatch(page, /noindex|class="pr-banner"|class="local-desk"|class="sticky-line"|class="trust-box"|準備中|data-affiliate-region>|<section data-affiliate-link|px\.a8\.net|line\.me|tachikawa-yukashita/);
+    for (const next of graphs[n]) assert.ok(page.includes(`href="${config.siteUrl}articles/${next}/"`), slug);
+    const faq = jsonLdBlocks(page).find((block) => block['@type'] === 'FAQPage');
+    assert.equal(faq.mainEntity.length, 3);
+  });
+});
+
+test('シロアリの正式広告・地域・承認がそろった時だけ広告枠とページ冒頭の広告表記が出る', () => {
+  const adHtml = '<a href="https://px.a8.net/svt/ejp?a8mat=TERMITE-TEST" rel="nofollow">広告テスト</a> <img src="https://www10.a8.net/0.gif?a8mat=TERMITE-TEST" width="1" height="1" alt="">';
+  const keys = ['shiroari-110', 'az-support-shiroari', 'cats-shiroari'];
+  for (const key of keys) {
+    const base = { ...links[key], adHtml, eligiblePrefectures: ['東京都'] };
+    for (const slug of TERMITE_ARTICLES) {
+      const article = articles.find((a) => a.slug === slug);
+      const page = (entry) => buildArticlePage(article, {
+        config, siteUrl: config.siteUrl, links: { ...links, [key]: entry },
+      }).html;
+      for (const entry of [base, { ...base, approved: true, adHtml: '' }, { ...base, approved: true, eligiblePrefectures: [] }]) {
+        assert.doesNotMatch(page(entry), /class="pr-banner"|data-affiliate-region>|TERMITE-TEST/);
+      }
+      const approved = page({ ...base, approved: true });
+      assert.match(approved, /<body>\s*<p class="pr-banner">広告（アフィリエイト広告を利用しています）<\/p>/);
+      assert.ok(approved.includes(adHtml));
+      assert.match(approved, /<option value="東京都">東京都<\/option>/);
+      assert.doesNotMatch(approved, /<option value="神奈川県">/);
+      assert.ok(approved.includes(`data-article-id="${slug}" data-program-id="${base.programId}" data-placement-id="${base.placementId}"`));
+    }
+  }
+});
+
+test('浴室土台と窓結露の記事では Re:est と旧比較枠を出さない', () => {
+  for (const slug of ['unitbath-dodai-tashikameru', 'ketsuro-taisaku-no-dougu']) {
+    const page = read(path.join(DIST, 'articles', slug, 'index.html'));
+    assert.doesNotMatch(page, /Re:est|reform-ikkatsu|77L0J6\+5UT6\+5YJRM|出張費\s*無料|id="compare"/, slug);
+  }
+  const bath = read(path.join(DIST, 'articles', 'unitbath-dodai-tashikameru', 'index.html'));
+  assert.ok(bath.includes(`href="${config.siteUrl}articles/shiroari-yukashita-tenken/"`));
+  assert.doesNotMatch(bath, /tachikawa-yukashita|立川市の施工事例/);
 });
 
 test('ヌリカエの2ページでは、広告枠内で申込後の電話と施工会社紹介の流れを案内する', () => {

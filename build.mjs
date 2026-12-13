@@ -165,6 +165,9 @@ export function loadLinks(file = PATHS.links) {
 const PREFECTURES = '北海道 青森県 岩手県 宮城県 秋田県 山形県 福島県 茨城県 栃木県 群馬県 埼玉県 千葉県 東京都 神奈川県 新潟県 富山県 石川県 福井県 山梨県 長野県 岐阜県 静岡県 愛知県 三重県 滋賀県 京都府 大阪府 兵庫県 奈良県 和歌山県 鳥取県 島根県 岡山県 広島県 山口県 徳島県 香川県 愛媛県 高知県 福岡県 佐賀県 長崎県 熊本県 大分県 宮崎県 鹿児島県 沖縄県'.split(' ');
 const PEST_ARTICLES = ['gaiju-kujo-hiyou-souba', 'nezumi-tenjoura-oto', 'yaneura-ashioto-hakubishin'];
 const HEATER_ARTICLES = ['kyutouki-koukan-hiyou', 'kyutouki-oyu-denai'];
+const TERMITE_CLUSTER = 'シロアリ';
+const TERMITE_PROGRAMS = ['shiroari-110', 'az-support-shiroari', 'cats-shiroari'];
+const NO_COMPARISON_ARTICLES = ['unitbath-dodai-tashikameru', 'ketsuro-taisaku-no-dougu'];
 
 function affiliateAttributes(entry, slug, articleId, placementId) {
   return `href="${escapeHtml(entry.url)}" rel="sponsored nofollow noopener" target="_blank" data-ev="affiliate_click" data-article-id="${escapeHtml(articleId)}" data-program-id="${escapeHtml(entry.programId || slug)}" data-placement-id="${escapeHtml(placementId)}"`;
@@ -192,9 +195,9 @@ function renderRegionalAd(slug, entry, articleId) {
     throw new Error(`links.json: ${slug} の対象都道府県を確認してください`);
   }
   const areaNote = entry.areaNote || (entry.excludeIslands ? `※対象エリア：${areas.join('・')}（離島を除く）` : '');
-  const placementId = slug === 'nezumi-kujo-gyosha' ? 'regional-comparison-cta' : 'regional-cta';
+  const placementId = entry.placementId || (slug === 'nezumi-kujo-gyosha' ? 'regional-comparison-cta' : 'regional-cta');
   return `<template data-affiliate-prefectures="${areas.join(' ')}"${entry.excludeIslands ? ' data-affiliate-exclude-islands' : ''}>`
-    + `<section data-affiliate-link data-ev="affiliate_click" data-article-id="${escapeHtml(articleId)}" data-program-id="${escapeHtml(entry.programId)}" data-placement-id="${placementId}">`
+    + `<section data-affiliate-link data-ev="affiliate_click" data-article-id="${escapeHtml(articleId)}" data-program-id="${escapeHtml(entry.programId)}" data-placement-id="${escapeHtml(placementId)}">`
     + (entry.description ? `<p>${escapeHtml(entry.description)}</p>` : '')
     + (areaNote ? `<p>${escapeHtml(areaNote)}</p>` : '')
     + `<p><small class="ad-mark">［広告］</small>${entry.adHtml}</p></section></template><div data-affiliate-slot></div>`;
@@ -335,6 +338,11 @@ function renderDeskExtras(d, siteUrl) {
 
 // 地域外の方への比較枠（ASP の業者紹介。URL は links.json の1行で差し替わる）。
 export function renderOutside(cluster, links, config, articleId = '') {
+  if (cluster === TERMITE_CLUSTER) {
+    const approved = TERMITE_PROGRAMS.filter((slug) => links[slug]?.approved === true);
+    return renderRegionalAffiliates(approved, links, articleId);
+  }
+  if (NO_COMPARISON_ARTICLES.includes(articleId)) return '';
   if (PEST_ARTICLES.includes(articleId)) return renderRegionalAffiliates(['gaiju-kujo-gyosha', 'nezumi-kujo-gyosha'], links, articleId);
   if (HEATER_ARTICLES.includes(articleId)) return renderRegionalAffiliates(['kyutouki-koukan', 'sol-life'], links, articleId);
   if (articleId === 'gaiheki-tosou-hiyou-30tsubo') return renderRegionalAffiliates(['gaiheki-tosou-hikaku'], links, articleId);
@@ -614,10 +622,10 @@ export function renderArticleBody(article, links, config, siteUrl, extra = {}) {
       out += `<section><h2>${escapeHtml(s.heading)}</h2>${inner}</section>`;
     }
   }
-  out += `<p class="price-note">${escapeHtml(config.priceNote)}</p>`;
+  if (article.cluster !== TERMITE_CLUSTER) out += `<p class="price-note">${escapeHtml(config.priceNote)}</p>`;
   out += renderFaq(article.faq);
   out += outside;
-  out += renderTrust(config);
+  if (article.cluster !== TERMITE_CLUSTER) out += renderTrust(config);
   return renderPlaceholders(out, links, config, siteUrl, { pagePath: article.urlPath, articleId: article.slug, hasCompare: outside.includes('id="compare"'), isPest: String(article.cluster).includes('害獣') });
 }
 
@@ -680,6 +688,7 @@ export function renderLayout({ config, siteUrl, page }) {
     ? `<span>公開日：<time datetime="${page.date}">${formatDateJa(page.date)}</time></span><span>最終更新日：<time datetime="${page.updated}">${formatDateJa(page.updated)}</time></span>`
     : `<span>最終更新日：<time datetime="${page.updated}">${formatDateJa(page.updated)}</time></span>`;
 
+  const showAdDisclosure = page.showAdDisclosure !== false;
   const h1 = page.isHome ? `<h1>${escapeHtml(config.tagline)}</h1>` : `<h1>${escapeHtml(page.title)}</h1>`;
 
   return `<!doctype html>
@@ -688,7 +697,7 @@ export function renderLayout({ config, siteUrl, page }) {
 ${head}
 </head>
 <body>
-<p class="pr-banner">${escapeHtml(config.prBanner)}</p>
+${showAdDisclosure ? `<p class="pr-banner">${escapeHtml(config.prBanner)}</p>` : ''}
 ${page.draft ? `<div class="draft-banner"><p>下書き（未公開・要確認）：このページはまだ公開していません。</p>${(page.checks || []).length ? `<p>確認待ち ${page.checks.length} 件：</p><ul>${page.checks.map((c) => `<li>${escapeHtml(c)}</li>`).join('')}</ul>` : ''}</div>` : ''}
 <header class="site-header">
 <a class="brand" href="${siteUrl}">${escapeHtml(config.siteName)}</a>
@@ -704,7 +713,7 @@ ${page.bodyHtml}
 ${renderSticky(config, siteUrl, page)}
 <footer class="site-footer">
 <div class="author-box">著者：<a href="${aboutUrl}">${escapeHtml(config.author.line)}</a>。配管・内装・外壁・害獣駆除の現場で働く施工チームが書いています。</div>
-<p>${escapeHtml(config.prBanner)}。${escapeHtml(config.priceNote)}</p>
+${showAdDisclosure ? `<p>${escapeHtml(config.prBanner)}。${escapeHtml(config.priceNote)}</p>` : ''}
 ${renderOperatorLine(config, siteUrl)}
 ${(config.sameAs||[]).length ? `<p>${config.sameAs.map((u) => `<a href="${escapeHtml(u)}" rel="me noopener" target="_blank">${u.includes("tiktok") ? "TikTok" : "YouTube"}</a>`).join(' ')}</p>` : ''}
 <p>© ${escapeHtml(config.siteName)}</p>
@@ -718,7 +727,7 @@ ${PAGE_SCRIPT}
 // 追従ボタン：そのページの相談の枠へ飛ぶ。枠が無いページ（編集部・404 など）はトップの枠へ。
 export function renderSticky(config, siteUrl, page) {
   const d = config.localDesk;
-  if (d?.enabled !== true || !d.url || page.isPest) return '';
+  if (d?.enabled !== true || !d.url || page.isPest || page.suppressSticky) return '';
   const href = page.bodyHtml && page.bodyHtml.includes('id="consult"') ? '#consult' : `${siteUrl}#consult`;
   return `<a class="sticky-line" href="${escapeHtml(href)}" data-ev="sticky_cta">${escapeHtml(d.stickyLabel || d.button)}</a>`;
 }
@@ -786,6 +795,7 @@ export function buildArticlePage(article, { config, links, siteUrl, cases = [] }
   const pc = article.pairCase ? cases.find((c) => c.slug === article.pairCase) : null;
   const pairHtml = pc ? renderPairLink('この解説と対になる施工事例', pc.title, siteUrl + pc.urlPath) : '';
   const bodyHtml = renderArticleBody(article, links, config, siteUrl, { pairHtml });
+  const isTermite = article.cluster === TERMITE_CLUSTER;
   const articleLd = {
     '@context': 'https://schema.org',
     '@type': 'Article',
@@ -811,6 +821,8 @@ export function buildArticlePage(article, { config, links, siteUrl, cases = [] }
   const page = {
     kind: 'article',
     isPest: String(article.cluster).includes('害獣'),
+    suppressSticky: isTermite || NO_COMPARISON_ARTICLES.includes(article.slug),
+    showAdDisclosure: !isTermite || bodyHtml.includes('<section data-affiliate-link '),
     title: article.title,
     description: article.description,
     date: article.date,
