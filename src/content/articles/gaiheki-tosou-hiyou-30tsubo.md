@@ -71,7 +71,7 @@ faq:
 
 [[desk:general]]
 
-比べるなら：[[link:gaiheki-tosou-hikaku]]
+塗る面積も伝えます。
 
 ## 現場の一言
 
