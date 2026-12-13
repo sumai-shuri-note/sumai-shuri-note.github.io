@@ -645,6 +645,18 @@ test('広告枠は1案件を複数社と案内せず、地域条件のある広�
   assert.throws(() => renderOutside('水回り', seed, config, 'kyutouki-oyu-denai'), /A8通常広告用HTML/);
 });
 
+test('ヌリカエの2ページでは、広告枠内で申込後の電話と施工会社紹介の流れを案内する', () => {
+  for (const url of ['articles/gaiheki-tosou-hiyou-30tsubo', 'cases/yane-tosou']) {
+    const page = read(path.join(DIST, url, 'index.html'));
+    const program = page.match(/data-program-id="s00000018795001"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
+    assert.match(program, /申込後、専門アドバイザーから電話.*条件に合う施工会社が見つかった場合に紹介/, url);
+    assert.doesNotMatch(page, /火災保険|電話連絡なし|電話なし|WEBだけで診断|AIで算出|半額/iu, url);
+  }
+  const estimate = read(path.join(DIST, 'articles', 'gaiheki-tosou-hiyou-30tsubo', 'index.html'));
+  assert.match(estimate, /80万〜120万円で、中央値は100万円/);
+  assert.doesNotMatch(estimate, /50万円.{0,30}値引き/);
+});
+
 test('GA4 の計測IDは任意で、広告クリックは遷移を止めず1回だけ送る', () => {
   const page = { kind: 'page', title: 'Test', description: 'Test', updated: '2026-12-11', bodyHtml: '', jsonLd: [] };
   const siteUrl = 'https://example.test/';
