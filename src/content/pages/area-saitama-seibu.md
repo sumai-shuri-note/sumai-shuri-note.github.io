@@ -73,4 +73,6 @@ faq:
 
 → くわしく：[窓の結露対策に使える道具と手順]([[site:articles/ketsuro-taisaku-no-dougu/]])
 
+ひびを見つけて連絡する段階では、[電話で伝えるメモと見積もり確認票]([[site:articles/mado-hibi-renraku-memo/]])を参照してください。
+
 [[desk:general]]

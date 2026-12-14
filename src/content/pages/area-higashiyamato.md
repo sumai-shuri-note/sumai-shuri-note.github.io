@@ -32,6 +32,8 @@ faq:
 
 リモコンに111・121が繰り返し出る場合は、[修理窓口と交換相談の分け方]([[site:articles/kyutouki-error-111-121-soudan/]])で連絡先を確認できます。
 
+故障の相談時に伝える情報は、[給湯器の電話相談前チェックリスト]([[site:articles/kyutouki-fuyu-soudan-checklist/]])を参照してください。
+
 [[affiliate:city-heater]]
 
 ## 天井裏の物音・害獣

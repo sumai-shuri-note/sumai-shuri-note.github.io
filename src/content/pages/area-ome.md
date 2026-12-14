@@ -32,6 +32,8 @@ faq:
 
 リモコンに111・121が繰り返し出る場合は、[修理窓口と交換相談の分け方]([[site:articles/kyutouki-error-111-121-soudan/]])で連絡先を確認できます。
 
+故障の相談時に伝える情報は、[給湯器の電話相談前チェックリスト]([[site:articles/kyutouki-fuyu-soudan-checklist/]])を参照してください。
+
 [[affiliate:city-heater]]
 
 ## 天井裏の物音・害獣
@@ -69,6 +71,8 @@ faq:
 <span id="indoor-rat-help"></span>
 
 台所にネズミが出た場合は、[食品を守る初動と駆除の相談先]([[site:articles/daidokoro-nezumi-kujo-soudan/]])もご覧ください。
+
+建物の外から確認できる箇所と封鎖の依頼条件は、[侵入口の点検と見積もり確認]([[site:articles/gaiju-shinnyuguchi-fuyu-tenken/]])を参照してください。
 
 [[affiliate:city-pest]]
 

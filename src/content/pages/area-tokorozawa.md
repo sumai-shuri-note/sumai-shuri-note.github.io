@@ -63,6 +63,8 @@ faq:
 
 台所にネズミが出た場合は、[食品を守る初動と駆除の相談先]([[site:articles/daidokoro-nezumi-kujo-soudan/]])もご覧ください。
 
+建物の外から確認できる箇所と封鎖の依頼条件は、[侵入口の点検と見積もり確認]([[site:articles/gaiju-shinnyuguchi-fuyu-tenken/]])を参照してください。
+
 [[affiliate:city-pest]]
 
 [[desk:general]]
