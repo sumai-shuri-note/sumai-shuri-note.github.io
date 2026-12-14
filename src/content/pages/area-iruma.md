@@ -64,6 +64,10 @@ faq:
 
 ※市の窓口・電話番号は、市の公式サイトで2026年11月3日に確認した内容です。変わる事があるため、電話の前に市の公式サイトでご確認ください。
 
+<span id="indoor-rat-help"></span>
+
+台所にネズミが出た場合は、[食品を守る初動と駆除の相談先]([[site:articles/daidokoro-nezumi-kujo-soudan/]])もご覧ください。
+
 [[affiliate:city-pest]]
 
 [[desk:general]]
