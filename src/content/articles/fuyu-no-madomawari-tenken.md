@@ -56,7 +56,7 @@ faq:
 
 [[desk:general]]
 
-頼み先：[[link:sash-shuri-gyosha]]
+[[affiliate:glass]]
 
 ## 現場の一言
 

@@ -169,6 +169,34 @@ const TERMITE_CLUSTER = 'シロアリ';
 const TERMITE_PROGRAMS = ['shiroari-110', 'az-support-shiroari', 'cats-shiroari'];
 const NO_COMPARISON_ARTICLES = ['unitbath-dodai-tashikameru', 'ketsuro-taisaku-no-dougu'];
 
+const CITY_AFFILIATE_SLOTS = {
+  'city-water': {
+    programs: ['water-emergency-center'], placementIds: ['city-water-cta'], heading: '宅内の水漏れを民間業者に相談する場合',
+    intro: '水道局・自治体の対応範囲や指定工事店が必要かを先に確認してください。',
+  },
+  'city-heater': {
+    programs: ['kyutouki-koukan'], placementIds: ['city-heater-cta'], heading: '給湯器の修理・交換を相談する場合',
+  },
+  'city-pest': {
+    programs: ['gaiju-kujo-gyosha', 'nezumi-kujo-gyosha'],
+    placementIds: ['city-pest-primary-cta', 'city-pest-comparison-cta'], heading: '屋内の被害を民間業者に相談する場合',
+    intro: '屋根裏からの追い出しや侵入口の封鎖など、自治体の事業の対象外となる作業の相談先です。',
+  },
+};
+const ARTICLE_AFFILIATE_SLOTS = {
+  reform: {
+    programs: ['reform-hikaku-pro'], heading: '改修の施工範囲と見積もりを比べたい場合',
+  },
+  glass: {
+    programs: ['glass-110'], heading: 'ガラスの修理・交換を相談する場合',
+    intro: 'ガラスのひび割れや、ガラス自体の交換を検討している場合の相談先です。',
+  },
+  toilet: {
+    programs: ['water-emergency-center'], heading: '自力で解消しないトイレの詰まりの相談先',
+    material: 'toiletAdHtml', placementIds: ['toilet-clog-cta'],
+  },
+};
+
 function affiliateAttributes(entry, slug, articleId, placementId) {
   return `href="${escapeHtml(entry.url)}" rel="sponsored nofollow noopener" target="_blank" data-ev="affiliate_click" data-article-id="${escapeHtml(articleId)}" data-program-id="${escapeHtml(entry.programId || slug)}" data-placement-id="${escapeHtml(placementId)}"`;
 }
@@ -203,15 +231,23 @@ function renderRegionalAd(slug, entry, articleId) {
     + `<p><small class="ad-mark">［広告］</small>${entry.adHtml}</p></section></template><div data-affiliate-slot></div>`;
 }
 
-function renderRegionalAffiliates(slugs, links, articleId) {
+function renderRegionalAffiliates(slugs, links, articleId, {
+  prefecture, heading = '対応地域の依頼先', intro = '申込前に対応条件を確認してください。',
+  headingLevel = 'h2', material = 'adHtml', placementIds = [],
+} = {}) {
   const configured = slugs.map((slug) => [slug, links[slug]])
-    .filter(([, entry]) => entry?.approved !== false && entry?.adHtml && entry.programId && entry.eligiblePrefectures?.length);
+    .filter(([, entry]) => entry?.approved !== false && entry?.[material] && entry.programId
+      && entry.eligiblePrefectures?.length && (!prefecture || entry.eligiblePrefectures.includes(prefecture)));
   if (!configured.length) return '';
-  const ads = configured.map(([slug, entry]) => renderRegionalAd(slug, entry, articleId));
-  const areas = PREFECTURES.filter((area) => configured.some(([, entry]) => entry.eligiblePrefectures.includes(area)));
+  const ads = configured.map(([slug, entry]) => renderRegionalAd(slug, {
+    ...entry, adHtml: entry[material], placementId: placementIds[slugs.indexOf(slug)] || entry.placementId,
+    eligiblePrefectures: prefecture ? [prefecture] : entry.eligiblePrefectures,
+  }, articleId));
+  const areas = prefecture ? [prefecture] : PREFECTURES.filter((area) =>
+    configured.some(([, entry]) => entry.eligiblePrefectures.includes(area)));
   const islandCheck = configured.some(([, entry]) => entry.excludeIslands)
     ? '<div data-affiliate-island-check hidden><label><input type="checkbox" autocomplete="off" data-affiliate-mainland> 工事先は離島ではありません</label></div>' : '';
-  return `<aside class="outside-compare" data-affiliate-region><h2>対応地域の依頼先</h2><p>申込前に対応条件を確認してください。</p>`
+  return `<aside class="outside-compare" data-affiliate-region><${headingLevel}>${escapeHtml(heading)}</${headingLevel}><p>${escapeHtml(intro)}</p>`
     + `<label>工事先の都道府県 <select autocomplete="off" data-affiliate-prefecture><option value="">選択してください</option>`
     + areas.map((area) => `<option value="${area}">${area}</option>`).join('')
     + `<option value="">上記以外</option></select></label>${islandCheck}<div aria-live="polite">${ads.join('')}</div></aside>`;
@@ -409,6 +445,13 @@ export function renderPlaceholders(html, links, config, siteUrl, ctx = {}) {
   out = out.replace(/<p>\s*\[\[pricecards\]\]\s*<\/p>/g, () => renderPriceCards(config, siteUrl));
   out = out.replace(/<p>\s*\[\[desk:([a-z]+)\]\]\s*<\/p>/g, (_, k) => ctx.isPest ? '' : renderDesk(k, config));
   out = out.replace(/\[\[desk:([a-z]+)\]\]/g, (_, k) => ctx.isPest ? '' : renderDesk(k, config));
+  out = out.replace(/<p>\s*\[\[affiliate:([a-z-]+)\]\]\s*<\/p>/g, (_, slot) => {
+    const city = ctx.affiliatePrefecture;
+    const slots = city ? CITY_AFFILIATE_SLOTS : ARTICLE_AFFILIATE_SLOTS;
+    if (!ctx.articleId || !Object.hasOwn(slots, slot)) throw new Error(`未設定の広告枠です: ${slot}`);
+    const { programs, ...options } = slots[slot];
+    return renderRegionalAffiliates(programs, links, ctx.articleId, { ...options, prefecture: city, headingLevel: 'h3' });
+  });
   let linkIndex = 0;
   out = out.replace(/\[\[link:([a-z0-9-]+)\]\]/g, (_, slug) =>
     renderLink(slug, links, config, ctx.articleId || ctx.pagePath || 'home', `body-${++linkIndex}`));
@@ -500,7 +543,11 @@ export function loadPage(name, dir = PATHS.pages) {
   validateFaq(data.faq, where);
   const updated = data.updated ? toIsoDate(data.updated) : null;
   if (updated && !isIsoDate(updated)) throw new Error(`${where}: updated は YYYY-MM-DD で書いてください`);
-  return { name, title: String(data.title), description: String(data.description), updated, faq: data.faq, body: content, draft: data.draft === true };
+  const affiliatePrefecture = data.affiliatePrefecture;
+  if (affiliatePrefecture && !PREFECTURES.includes(affiliatePrefecture)) {
+    throw new Error(`${where}: affiliatePrefecture に正式な都道府県名を書いてください`);
+  }
+  return { name, title: String(data.title), description: String(data.description), updated, faq: data.faq, body: content, draft: data.draft === true, affiliatePrefecture };
 }
 
 // 本文に本物の写真（[[photo:…|assets/…]]）が1枚でもあるか。準備中の枠だけなら false。
@@ -873,7 +920,10 @@ export function buildHomePage(pageSrc, articles, { config, links, siteUrl, siteU
 
 export function buildAreaPage(pageSrc, slug, { config, links, siteUrl, siteUpdated }) {
   const urlPath = `area/${slug}/`;
-  const bodyHtml = `${renderPlaceholders(marked.parse(pageSrc.body), links, config, siteUrl, { pagePath: urlPath })}${renderFaq(pageSrc.faq)}${renderTrust(config)}`;
+  const body = renderPlaceholders(marked.parse(pageSrc.body), links, config, siteUrl, {
+    pagePath: urlPath, articleId: slug, affiliatePrefecture: pageSrc.affiliatePrefecture,
+  });
+  const bodyHtml = `${body}${renderFaq(pageSrc.faq)}${renderTrust(config)}`;
   const ld = { '@context': 'https://schema.org', '@type': 'WebPage', name: pageSrc.title, description: pageSrc.description, url: siteUrl + urlPath, inLanguage: 'ja', publisher: publisher(config, siteUrl) };
   const page = { kind: 'area', title: pageSrc.title, description: pageSrc.description, updated: pageSrc.updated || siteUpdated, urlPath, bodyHtml, draft: pageSrc.draft, jsonLd: [ld, faqJsonLd(pageSrc.faq)] };
   return { html: renderLayout({ config, siteUrl, page }), outFile: path.join('area', slug, 'index.html'), urlPath, updated: page.updated };

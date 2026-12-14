@@ -49,6 +49,12 @@ const TERMITE_ARTICLES = [
   'ie-haneari-shiroari-tenken',
 ];
 
+const TOKYO_AREA_PAGES = ['higashimurayama', 'higashiyamato', 'kiyose', 'mizuho', 'musashimurayama', 'ome'];
+const SAITAMA_AREA_PAGES = ['iruma', 'kawagoe', 'sayama', 'tokorozawa'];
+const REFORM_ARTICLES = ['unitbath-dodai-tashikameru', 'toilet-koukan-yuka-kabe', 'kitchen-koukan-heya-matomete',
+  'washitsu-yoshitsu-reform', 'uchimado-jibun-de-vs-gyosha', 'uchimado-mansion-tetsuzuki'];
+const GLASS_ARTICLES = ['fuyu-no-madomawari-tenken', 'ketsuro-taisaku-no-dougu', 'dannetsu-sheet-to-sukima-tape'];
+
 const CHAR_MIN = 1200;
 const CHAR_MAX = 2000;
 // CSS は1枚で読み込みを速く保つための上限（工学ガードレール）。
@@ -613,7 +619,14 @@ test('広告枠は1案件を複数社と案内せず、地域条件のある広�
     'articles/kyutouki-koukan-hiyou/': ['kyutouki-koukan', 'sol-life'],
     'articles/gaiheki-tosou-hiyou-30tsubo/': ['gaiheki-tosou-hikaku'],
     'cases/yane-tosou/': ['gaiheki-tosou-hikaku'],
-    ...Object.fromEntries(TERMITE_ARTICLES.map((slug) => [`articles/${slug}/`, ['shiroari-110']])),
+    ...Object.fromEntries(TERMITE_ARTICLES.map((slug) => [`articles/${slug}/`, ['shiroari-110', 'az-support-shiroari']])),
+    ...Object.fromEntries(REFORM_ARTICLES.map((slug) => [`articles/${slug}/`, ['reform-hikaku-pro']])),
+    ...Object.fromEntries(GLASS_ARTICLES.map((slug) => [`articles/${slug}/`, ['glass-110']])),
+    ...Object.fromEntries(TOKYO_AREA_PAGES.map((slug) => [`area/${slug}/`,
+      ['water-emergency-center', 'kyutouki-koukan', 'gaiju-kujo-gyosha', 'nezumi-kujo-gyosha']])),
+    ...Object.fromEntries(SAITAMA_AREA_PAGES.map((slug) => [`area/${slug}/`,
+      ['water-emergency-center', 'gaiju-kujo-gyosha', 'nezumi-kujo-gyosha']])),
+    'articles/toilet-tsumari-jibunde/': ['water-emergency-center'],
   };
   const approvedPrograms = {
     's00000015223006': '4BGCEZ+83QF76+39GM+ZQ80I',
@@ -622,6 +635,14 @@ test('広告枠は1案件を複数社と案内せず、地域条件のある広�
     's00000027695001': '4BGCEZ+72TJOY+5XP2+5YRHE',
     's00000018795001': '4BGCEZ+75SPPU+410U+5YJRM',
     's00000015223003': '4BIPPZ+CR186Q+39GM+HV7V6',
+    's00000015223039': '4BIPPZ+CRMNSI+39GM+6G7HCY',
+    's00000019485001': '4BIQI9+BJKL0Y+46CI+60WN6',
+    's00000015223017': '4BIQI9+9A075E+39GM+2T7WK2',
+    's00000015306001': '4BIQI9+8BH22A+3A3O+60WN6',
+  };
+  const cityPlacements = {
+    'water-emergency-center': 'city-water-cta', 'kyutouki-koukan': 'city-heater-cta',
+    'gaiju-kujo-gyosha': 'city-pest-primary-cta', 'nezumi-kujo-gyosha': 'city-pest-comparison-cta',
   };
   const observedPrograms = new Set();
   const regional = Object.values(links).filter((entry) => entry.eligiblePrefectures?.length);
@@ -631,11 +652,16 @@ test('広告枠は1案件を複数社と案内せず、地域条件のある広�
     const pathname = new URL(url).pathname.slice(1);
     const page = read(path.join(DIST, pathname, 'index.html'));
     const keys = targets[pathname] || [];
+    const isToilet = pathname === 'articles/toilet-tsumari-jibunde/';
+    const materialFor = (entry) => isToilet && entry.programId === 's00000015306001' ? entry.toiletAdHtml : entry.adHtml;
+    const slug = pathname.split('/')[1];
+    const city = pathname.startsWith('area/') && keys.length
+      ? (TOKYO_AREA_PAGES.includes(slug) ? '東京都' : '埼玉県') : null;
     const templates = [...page.matchAll(/<template data-affiliate-prefectures="([^"]+)"([^>]*)>(.*?)<\/template>/g)];
     assert.equal(templates.length, keys.length, pathname);
     const a8Urls = [...page.matchAll(/(?:href|src)="(https?:\/\/[^"/]*\.a8\.net\/[^"]+)"/gi)].map(([, url]) => url);
     assert.deepEqual(a8Urls, keys.flatMap((key) =>
-      [...links[key].adHtml.matchAll(/(?:href|src)="([^"]+)"/g)].map(([, url]) => url)
+      [...materialFor(links[key]).matchAll(/(?:href|src)="([^"]+)"/g)].map(([, url]) => url)
     ), pathname);
     assert.doesNotMatch(page, /Re:est|reform-ikkatsu|s00000027321001|77L0J6\+5UT6\+5YJRM|出張費\s*無料/, pathname);
     if (!keys.length) assert.doesNotMatch(page, /class="pr-banner"|class="outside-compare"|data-ev="affiliate_click"/, pathname);
@@ -643,17 +669,18 @@ test('広告枠は1案件を複数社と案内せず、地域条件のある広�
     for (const entry of regional) {
       assert.ok(!outsideTemplates.includes(entry.adHtml), pathname);
       if (entry.reserveAdHtml) assert.ok(!page.includes(entry.reserveAdHtml), pathname);
-      assert.equal(page.includes(entry.adHtml), keys.some((key) => links[key] === entry), pathname);
+      assert.equal(page.includes(materialFor(entry)), keys.some((key) => links[key] === entry), pathname);
     }
     keys.forEach((key, index) => {
       const entry = links[key];
       const [, regions, attributes, contents] = templates[index];
-      assert.deepEqual(regions.split(' '), entry.eligiblePrefectures);
+      assert.deepEqual(regions.split(' '), city ? [city] : entry.eligiblePrefectures);
       assert.equal(attributes.includes('data-affiliate-exclude-islands'), Boolean(entry.excludeIslands));
-      assert.ok(contents.includes(entry.adHtml), pathname);
+      assert.ok(contents.includes(materialFor(entry)), pathname);
       const articleId = pathname.split('/')[1];
-      const placement = entry.placementId || (key === 'nezumi-kujo-gyosha' ? 'regional-comparison-cta' : 'regional-cta');
-      const material = approvedPrograms[entry.programId];
+      const placement = city ? cityPlacements[key] : isToilet ? 'toilet-clog-cta'
+        : entry.placementId || (key === 'nezumi-kujo-gyosha' ? 'regional-comparison-cta' : 'regional-cta');
+      const material = isToilet ? '4BIQI9+8BH22A+3A3O+60OXE' : approvedPrograms[entry.programId];
       assert.ok(material && contents.includes(`a8mat=${material}"`), pathname);
       observedPrograms.add(entry.programId);
       assert.ok(contents.includes(`data-article-id="${articleId}" data-program-id="${entry.programId}" data-placement-id="${placement}"`));
@@ -662,6 +689,7 @@ test('広告枠は1案件を複数社と案内せず、地域条件のある広�
   }
 
   assert.deepEqual(observedPrograms, new Set(Object.keys(approvedPrograms)));
+  assert.equal(Object.keys(targets).length, 30);
 
   const originalAd = '<a href="https://px.a8.net/svt/ejp?a8mat=TEST" rel="nofollow">広告テキスト</a>\n<img src="https://www12.a8.net/0.gif?a8mat=TEST" width="1" height="1" alt="">';
   const seed = {
@@ -711,10 +739,11 @@ test('シロアリの正式広告・地域・承認がそろった時だけ広�
   const keys = ['shiroari-110', 'az-support-shiroari', 'cats-shiroari'];
   for (const key of keys) {
     const base = { ...links[key], approved: false, adHtml, eligiblePrefectures: ['東京都'] };
+    const disabled = Object.fromEntries(keys.map((slug) => [slug, { ...links[slug], approved: false }]));
     for (const slug of TERMITE_ARTICLES) {
       const article = articles.find((a) => a.slug === slug);
       const page = (entry) => buildArticlePage(article, {
-        config, siteUrl: config.siteUrl, links: { ...links, 'shiroari-110': { ...links['shiroari-110'], approved: false }, [key]: entry },
+        config, siteUrl: config.siteUrl, links: { ...links, ...disabled, [key]: entry },
       }).html;
       for (const entry of [base, { ...base, approved: true, adHtml: '' }, { ...base, approved: true, eligiblePrefectures: [] }]) {
         assert.doesNotMatch(page(entry), /class="pr-banner"|data-affiliate-region>|TERMITE-TEST/);
@@ -828,6 +857,76 @@ test('シロアリ110番は3記事に正式素材を出し、クリックごと�
     assert.deepEqual(JSON.parse(JSON.stringify(events)), [['event', 'affiliate_click', {
       article_id: slug, program_id: 's00000015223003', placement_id: 'termite-shiroari-110-cta',
     }]]);
+  }
+});
+
+test('地域窓口を先に掲載し、水道・給湯器・害獣の広告はそれぞれの段落に限定する', () => {
+  for (const slug of [...TOKYO_AREA_PAGES, ...SAITAMA_AREA_PAGES]) {
+    const page = read(path.join(DIST, 'area', slug, 'index.html'));
+    const waterHeading = page.indexOf('<h2>水漏れ・水道の故障</h2>');
+    const heaterHeading = page.indexOf('<h2>給湯器');
+    const pestHeading = page.indexOf('<h2>天井裏の物音・害獣</h2>');
+    const water = page.slice(waterHeading, heaterHeading);
+    const heater = page.slice(heaterHeading, pestHeading);
+    const pest = page.slice(pestHeading);
+    assert.match(water, /(?:道局|指定|水道部)[\s\S]*data-program-id="s00000015306001"/, slug);
+    if (TOKYO_AREA_PAGES.includes(slug)) {
+      assert.match(heater, /data-affiliate-exclude-islands[\s\S]*data-program-id="s00000015892034"/, slug);
+    } else {
+      assert.doesNotMatch(heater, /data-affiliate-region|data-affiliate-slot|準備中/, slug);
+    }
+    assert.match(pest, /専門|業者|ペストコントロール/, slug);
+    assert.match(pest, /data-program-id="s00000015223006"[\s\S]*data-affiliate-exclude-islands[\s\S]*data-program-id="s00000022082001"/, slug);
+  }
+});
+
+test('Phase 4 の正式素材・対象地域・離島条件が原典と一致する', () => {
+  const ad = (code, pixel, label) => `<a href="https://px.a8.net/svt/ejp?a8mat=${code}" rel="nofollow">${label}</a> <img border="0" width="1" height="1" src="https://www${pixel}.a8.net/0.gif?a8mat=${code}" alt="">`;
+  const reform = links['reform-hikaku-pro'];
+  const glass = links['glass-110'];
+  const water = links['water-emergency-center'];
+  const az = links['az-support-shiroari'];
+  const nationwide = links['shiroari-110'].eligiblePrefectures;
+  assert.ok([reform, glass, water, az].every((program) => program.approved === true));
+  assert.equal(reform.adHtml, ad('4BIQI9+BJKL0Y+46CI+60WN6', 19, '日本全国で実績多数｜リフォーム比較プロ'));
+  assert.equal(reform.reserveAdHtml, ad('4BIQI9+BJKL0Y+46CI+60OXE', 18, 'リフォーム比較プロで見積もり比較'));
+  assert.equal(glass.adHtml, ad('4BIQI9+9A075E+39GM+2T7WK2', 10, 'ガラス110番'));
+  assert.deepEqual(reform.eligiblePrefectures, nationwide);
+  assert.deepEqual(glass.eligiblePrefectures, nationwide);
+  assert.equal(water.adHtml, ad('4BIQI9+8BH22A+3A3O+60WN6', 12, '水回りのトラブルにお悩みの方は、水道救急センターにおまかせ！'));
+  assert.equal(water.toiletAdHtml, ad('4BIQI9+8BH22A+3A3O+60OXE', 16, 'トイレのつまりにお悩みの方は、水道救急センターにおまかせ！'));
+  assert.deepEqual(water.eligiblePrefectures, ['宮城県', '福島県', '茨城県', '埼玉県', '千葉県', '東京都', '神奈川県', '大阪府']);
+  assert.equal(az.adHtml, ad('4BIPPZ+CRMNSI+39GM+6G7HCY', 11, '【アズサポート】'));
+  assert.equal(az.eligiblePrefectures.length, 42);
+  assert.deepEqual(nationwide.filter((area) => !az.eligiblePrefectures.includes(area)), ['北海道', '青森県', '岩手県', '秋田県', '沖縄県']);
+  assert.equal(az.excludeIslands, true);
+});
+
+test('Phase 4 の全対象ページで広告の計測3属性を使い1クリック1イベントを送る', () => {
+  const paths = [
+    ...[...TOKYO_AREA_PAGES, ...SAITAMA_AREA_PAGES].map((slug) => ['area', slug]),
+    ...[...REFORM_ARTICLES, ...GLASS_ARTICLES, ...TERMITE_ARTICLES, 'toilet-tsumari-jibunde'].map((slug) => ['articles', slug]),
+  ];
+  for (const [directory, slug] of paths) {
+    const page = read(path.join(DIST, directory, slug, 'index.html'));
+    const cards = [...page.matchAll(/<section data-affiliate-link data-ev="affiliate_click" data-article-id="([^"]+)" data-program-id="([^"]+)" data-placement-id="([^"]+)"/g)];
+    assert.ok(cards.length, slug);
+    const listeners = new Map();
+    const events = [];
+    const document = {
+      documentElement: { hasAttribute: () => false, setAttribute() {} },
+      querySelectorAll: () => [], querySelector: () => null, getElementById: () => null,
+      addEventListener: (name, listener) => listeners.set(name, listener),
+    };
+    vm.runInNewContext(PAGE_SCRIPT.replace(/^<script>|<\/script>$/g, ''), { document, gtag: (...args) => events.push(args) });
+    for (const [, articleId, programId, placementId] of cards) {
+      const wrapper = { dataset: { articleId, programId, placementId }, getAttribute: () => 'affiliate_click' };
+      const link = { closest: () => wrapper };
+      listeners.get('click')({ type: 'click', button: 0, target: { closest: () => link },
+        preventDefault: () => assert.fail('navigation prevented') });
+    }
+    assert.deepEqual(JSON.parse(JSON.stringify(events)), cards.map(([, , programId, placementId]) =>
+      ['event', 'affiliate_click', { article_id: slug, program_id: programId, placement_id: placementId }]));
   }
 });
 
