@@ -56,6 +56,8 @@ faq:
 
 [[desk:general]]
 
+すでにひびを見つけた場合は、[窓ガラスのひび割れと交換の頼み先]([[site:articles/mado-garasu-hibi-koukan/]])を確認してください。
+
 [[affiliate:glass]]
 
 ## 現場の一言

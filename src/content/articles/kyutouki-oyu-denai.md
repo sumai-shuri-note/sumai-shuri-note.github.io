@@ -87,6 +87,8 @@ faq:
 
 交換費用：[見積もりで確認する項目]([[site:articles/kyutouki-koukan-hiyou/]])
 
+111・121が繰り返す場合は、[修理窓口と交換相談の分け方]([[site:articles/kyutouki-error-111-121-soudan/]])へ。
+
 ## 現場の一言
 
 寒波の前は、使用中の型番の取扱説明書で凍結予防の手順を確かめます。[ノーリツの寒波・凍結時の案内](https://www.noritz.co.jp/aftersupport/disaster/cold_wave.html)も参考にしてください。点検時期は機種の表示とメーカーの案内を確かめ、異音や温度のばらつきがあれば専門窓口に相談します。

@@ -70,6 +70,8 @@ faq:
 
 市の窓口（水道・粗大ごみ・害獣）：[所沢市]([[site:area/tokorozawa/]])・[入間市]([[site:area/iruma/]])・[狭山市]([[site:area/sayama/]])・[川越市]([[site:area/kawagoe/]])
 
+台所でも姿や食品袋のかじり跡を見つけたら、[食品を守る初動と屋内駆除の相談先]([[site:articles/daidokoro-nezumi-kujo-soudan/]])を参照してください。
+
 ## 現場の一言
 
 入口を先にふさぐと、ネズミが部屋の中へ逃げたり、壁の中で死んで臭いが出たりします。追い出しが先、ふさぐのは後。この順番を守ります。
