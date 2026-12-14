@@ -56,7 +56,7 @@ faq:
 
 [[desk:general]]
 
-頼み先：[[link:mado-reform-gyosha]]
+[[affiliate:glass]]
 
 ## 現場の一言
 
