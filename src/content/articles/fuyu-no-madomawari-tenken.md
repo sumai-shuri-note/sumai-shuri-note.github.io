@@ -58,6 +58,8 @@ faq:
 
 すでにひびを見つけた場合は、[窓ガラスのひび割れと交換の頼み先]([[site:articles/mado-garasu-hibi-koukan/]])を確認してください。
 
+ひびを見つけて連絡する段階では、[電話で伝えるメモと見積もり確認票]([[site:articles/mado-hibi-renraku-memo/]])を参照してください。
+
 [[affiliate:glass]]
 
 ## 現場の一言
