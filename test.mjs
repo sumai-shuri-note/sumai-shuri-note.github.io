@@ -103,6 +103,36 @@ test('記事が5本以上ある', () => {
   }
 });
 
+test('トップの記事検索は指定順に並び、全記事と公開中の地域案内を静的にリンクする', () => {
+  const home = read(path.join(DIST, 'index.html'));
+  const sections = ['find-keyword', 'find-topic', 'find-purpose', 'sec-articles'];
+  const offsets = sections.map((id) => home.indexOf(`<section id="${id}"`));
+  assert.ok(offsets.every((offset, index) => offset > (offsets[index - 1] ?? -1)));
+  for (const slug of articles.map((article) => article.slug)) {
+    assert.ok(home.includes(`href="${config.siteUrl}articles/${slug}/"`));
+  }
+  const regionCount = [...read(path.join(DIST, 'sitemap.xml')).matchAll(/<loc>[^<]+\/area\//g)].length;
+  assert.equal((home.match(/<li class="discovery-card"/g) || []).length, articles.length + regionCount);
+  assert.match(home, /<noscript>.*href="#sec-articles"/);
+  assert.doesNotMatch(home, /class="pr-banner"|data-ev="affiliate_click"/);
+  assert.ok(fs.statSync(path.join(DIST, 'assets/article-discovery.css')).size < 4096);
+  assert.ok(fs.statSync(path.join(DIST, 'assets/article-discovery.js')).size < 5120);
+});
+
+test('記事検索は全角数字・カナ・表記ゆれとキーワードのAND絞り込みに対応する', async () => {
+  const { normalizeSearch, matchesResult } = await import('./src/assets/article-discovery.js');
+  const result = {
+    topics: ['heater'], purposes: ['urgent', 'area'],
+    text: normalizeSearch('給湯器 エラー 111・121 お湯が出ない 賃貸 連絡先'),
+  };
+  assert.ok(matchesResult(result, { topic: 'heater', purpose: 'area', query: 'エラー　１１１' }));
+  assert.ok(matchesResult(result, { query: 'お湯出ない' }));
+  assert.ok(!matchesResult(result, { query: '111 999' }));
+  assert.ok(!matchesResult(result, { topic: 'window', query: '111' }));
+  assert.ok(!matchesResult(result, { purpose: 'cost', query: '111' }));
+  assert.equal(normalizeSearch('ネズミ・ヒビ割れ、詰まり、費用相場'), 'ねずみ ひび つまり 費用');
+});
+
 // ---------- 2. 全ページ共通 ----------
 
 test('広告掲載時のみページ冒頭に広告表記があり、全HTMLに著者欄・最終更新日・canonical・viewport がある', () => {
