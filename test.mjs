@@ -612,6 +612,9 @@ test('広告枠は1案件を複数社と案内せず、地域条件のある広�
   assert.equal(renderOutside('窓', links, config, 'sample'), '');
   assert.equal(renderLink('reform-ikkatsu', links, config), '');
   const targets = {
+    'articles/mado-hibi-renraku-memo/': ['glass-110'],
+    'articles/gaiju-shinnyuguchi-fuyu-tenken/': ['gaiju-kujo-gyosha', 'nezumi-kujo-gyosha'],
+    'articles/kyutouki-fuyu-soudan-checklist/': ['kyutouki-koukan', 'sol-life'],
     'articles/mado-garasu-hibi-koukan/': ['glass-110'],
     'articles/daidokoro-nezumi-kujo-soudan/': ['gaiju-kujo-gyosha', 'nezumi-kujo-gyosha'],
     'articles/kyutouki-error-111-121-soudan/': ['kyutouki-koukan', 'sol-life'],
@@ -650,7 +653,7 @@ test('広告枠は1案件を複数社と案内せず、地域条件のある広�
   const observedPrograms = new Set();
   const regional = Object.values(links).filter((entry) => entry.eligiblePrefectures?.length);
   const urls = [...read(path.join(DIST, 'sitemap.xml')).matchAll(/<loc>([^<]+)<\/loc>/g)];
-  assert.equal(urls.length, 41);
+  assert.equal(urls.length, 44);
   assert.equal(new Set(urls.map(([, url]) => url)).size, urls.length);
   for (const [, url] of urls) {
     const pathname = new URL(url).pathname.slice(1);
@@ -694,7 +697,7 @@ test('広告枠は1案件を複数社と案内せず、地域条件のある広�
   }
 
   assert.deepEqual(observedPrograms, new Set(Object.keys(approvedPrograms)));
-  assert.equal(Object.keys(targets).length, 33);
+  assert.equal(Object.keys(targets).length, 36);
 
   const originalAd = '<a href="https://px.a8.net/svt/ejp?a8mat=TEST" rel="nofollow">広告テキスト</a>\n<img src="https://www12.a8.net/0.gif?a8mat=TEST" width="1" height="1" alt="">';
   const seed = {
@@ -907,9 +910,9 @@ test('Phase 4 の正式素材・対象地域・離島条件が原典と一致す
   assert.equal(az.excludeIslands, true);
 });
 
-test('広告のある全33ページで計測3属性を使い1クリック1イベントを送る', () => {
+test('広告のある全36ページで計測3属性を使い1クリック1イベントを送る', () => {
   const pages = htmlFiles(DIST).map((file) => read(file)).filter((page) => page.includes('<section data-affiliate-link '));
-  assert.equal(pages.length, 33);
+  assert.equal(pages.length, 36);
   for (const page of pages) {
     const canonical = page.match(/<link rel="canonical" href="([^"]+)"/)[1];
     const slug = new URL(canonical).pathname.split('/')[2];
@@ -934,8 +937,12 @@ test('広告のある全33ページで計測3属性を使い1クリック1イベ
   }
 });
 
-test('冬の3記事はトップとサイトマップに載り、記事・地域窓口と相互にリンクする', () => {
+test('冬の記事はトップとサイトマップに載り、記事・地域窓口と相互にリンクする', () => {
   const pairs = {
+    'mado-hibi-renraku-memo': ['articles/mado-garasu-hibi-koukan/', 'articles/fuyu-no-madomawari-tenken/', 'area/saitama-seibu/'],
+    'gaiju-shinnyuguchi-fuyu-tenken': ['articles/nezumi-tenjoura-oto/', 'articles/gaiju-kujo-hiyou-souba/', 'area/ome/', 'area/tokorozawa/'],
+    'kyutouki-fuyu-soudan-checklist': ['articles/kyutouki-oyu-denai/', 'articles/kyutouki-koukan-hiyou/',
+      'articles/kyutouki-error-111-121-soudan/', 'area/ome/', 'area/higashiyamato/'],
     'mado-garasu-hibi-koukan': ['articles/fuyu-no-madomawari-tenken/', 'articles/mado-you-film/'],
     'daidokoro-nezumi-kujo-soudan': ['articles/nezumi-tenjoura-oto/', 'articles/gaiju-kujo-hiyou-souba/',
       ...[...TOKYO_AREA_PAGES, ...SAITAMA_AREA_PAGES].map((slug) => `area/${slug}/#indoor-rat-help`)],
@@ -976,6 +983,19 @@ test('冬の給湯器記事は公的な緊急連絡・保証案内を先に表�
     'sol-life': { ...links['sol-life'], approved: undefined },
   };
   assert.equal(renderOutside('水回り', disabled, config, slug), '');
+});
+
+test('追加した冬の記事では民間広告より先に安全・公的窓口を案内する', () => {
+  const priorities = {
+    'mado-hibi-renraku-memo': ['管理会社・貸主へ連絡', '費用負担'],
+    'gaiju-shinnyuguchi-fuyu-tenken': ['市町村の環境・衛生窓口', '追加費用', '保証'],
+    'kyutouki-fuyu-soudan-checklist': ['契約ガス事業者のガス漏れ緊急窓口', '保証書にあるメーカー・販売店'],
+  };
+  for (const [slug, terms] of Object.entries(priorities)) {
+    const page = read(path.join(DIST, 'articles', slug, 'index.html'));
+    const ad = page.indexOf('data-affiliate-region>');
+    for (const term of terms) assert.ok(page.indexOf(term) >= 0 && page.indexOf(term) < ad, slug + ' ' + term);
+  }
 });
 
 test('関東の害獣広告は比較枠を出し入れしても主枠を維持し、2社のクリックを別々に計測する', () => {
