@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import matter from 'gray-matter';
 import { marked } from 'marked';
 import { findForbidden } from './lib/forbidden.mjs';
+import { renderDiscovery } from './lib/article-discovery.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 export const PATHS = {
@@ -718,6 +719,8 @@ export function renderLayout({ config, siteUrl, page }) {
     `<link rel="canonical" href="${escapeHtml(canonical)}">`,
     `<link rel="alternate" type="application/rss+xml" title="${escapeHtml(config.siteName)}" href="${siteUrl}feed.xml">`,
     `<link rel="stylesheet" href="${siteUrl}assets/style.css">`,
+    page.isHome ? `<link rel="stylesheet" href="${siteUrl}assets/article-discovery.css">` : '',
+    page.isHome ? `<script type="module" src="${siteUrl}assets/article-discovery.js"></script>` : '',
     `<meta property="og:site_name" content="${escapeHtml(config.siteName)}">`,
     `<meta property="og:title" content="${escapeHtml(page.title)}">`,
     `<meta property="og:description" content="${escapeHtml(page.description)}">`,
@@ -751,7 +754,7 @@ ${showAdDisclosure ? `<p class="pr-banner">${escapeHtml(config.prBanner)}</p>` :
 ${page.draft ? `<div class="draft-banner"><p>下書き（未公開・要確認）：このページはまだ公開していません。</p>${(page.checks || []).length ? `<p>確認待ち ${page.checks.length} 件：</p><ul>${page.checks.map((c) => `<li>${escapeHtml(c)}</li>`).join('')}</ul>` : ''}</div>` : ''}
 <header class="site-header">
 <a class="brand" href="${siteUrl}">${escapeHtml(config.siteName)}</a>
-<nav><a href="${siteUrl}">記事一覧</a>${config.showCasesNav ? `<a href="${siteUrl}cases/">施工事例</a>` : ''}<a href="${aboutUrl}">編集部について</a><a href="${siteUrl}feed.xml">RSS</a></nav>
+<nav><a href="${siteUrl}#sec-articles">記事一覧</a>${config.showCasesNav ? `<a href="${siteUrl}cases/">施工事例</a>` : ''}<a href="${aboutUrl}">編集部について</a><a href="${siteUrl}feed.xml">RSS</a></nav>
 </header>
 <main>
 <article>
@@ -888,23 +891,14 @@ export function buildArticlePage(article, { config, links, siteUrl, cases = [] }
   return { html, outFile: path.join('articles', article.slug, 'index.html'), charCount: countChars(stripTags(bodyHtml.replace(/<aside[\s\S]*?<\/aside>/g, "")) + article.title) };
 }
 
-export function renderArticleList(articles, siteUrl) {
-  if (!articles.length) return '<p>記事は準備中です。</p>';
-  const items = articles
-    .map(
-      (a) =>
-        `<li><span class="cluster-tag">${escapeHtml(a.cluster)}</span><a href="${siteUrl}${a.urlPath}">${escapeHtml(a.title)}</a><span class="desc">${escapeHtml(a.description)}</span><span class="date">最終更新日：${formatDateJa(a.updated)}</span></li>`,
-    )
-    .join('');
-  return `<ul class="article-list">${items}</ul>`;
-}
-
-export function buildHomePage(pageSrc, articles, { config, links, siteUrl, siteUpdated, cases = [] }) {
+export function buildHomePage(pageSrc, articles, { config, links, siteUrl, siteUpdated, cases = [], areaPages = [] }) {
   const intro = renderPlaceholders(marked.parse(pageSrc.body), links, config, siteUrl, { pagePath: '' });
   const casesSection = cases.length
     ? `<section id="sec-cases"><h2>施工事例</h2>${renderCaseList(cases, siteUrl)}<p class="more-link"><a href="${siteUrl}cases/">施工事例の一覧を見る →</a></p></section>`
     : '';
-  const bodyHtml = `${intro}${casesSection}<section id="sec-articles"><h2>記事一覧</h2>${renderArticleList(articles, siteUrl)}</section>${renderFaq(pageSrc.faq)}${renderTrust(config)}`;
+  const discovery = renderDiscovery([...articles, ...areaPages], siteUrl, escapeHtml,
+    (item) => splitSections(item.body).sections.map((section) => section.heading));
+  const bodyHtml = `${discovery}${intro}${casesSection}${renderFaq(pageSrc.faq)}${renderTrust(config)}`;
   const websiteLd = {
     '@context': 'https://schema.org',
     '@type': 'WebSite',
@@ -1205,7 +1199,12 @@ export function build({ siteUrl: rawSiteUrl, distDir, log = () => {}, preview = 
   config.showPrivacy = privacyOn;
   const dates = [...articles.filter((a) => !a.draft).map((a) => a.updated), ...cases.filter((c) => !c.draft).map((c) => c.updated), home.updated, about.updated].filter(Boolean).sort();
   const siteUpdated = dates[dates.length - 1] || '1970-01-01';
-  const ctx = { config, links, siteUrl, siteUpdated, cases, articles };
+  const areaPages = fs.readdirSync(PATHS.pages).filter((name) => /^area-[a-z0-9-]+\.md$/.test(name)).sort()
+    .map((name) => {
+      const slug = name.slice(5, -3);
+      return { ...loadPage(name.slice(0, -3)), kind: 'area', slug, urlPath: `area/${slug}/` };
+    }).filter((page) => !page.draft || preview);
+  const ctx = { config, links, siteUrl, siteUpdated, cases, articles, areaPages };
 
   const outputs = [];
   for (const a of articles) {
@@ -1225,10 +1224,8 @@ export function build({ siteUrl: rawSiteUrl, distDir, log = () => {}, preview = 
   const nf = buildNotFoundPage(notFound, ctx);
   outputs.push({ rel: nf.outFile, content: nf.html });
   const areaUrls = [];
-  for (const f of fs.readdirSync(PATHS.pages).filter((n) => /^area-[a-z0-9-]+\.md$/.test(n)).sort()) {
-    const slug = f.replace(/^area-/, '').replace(/\.md$/, '');
-    const src = loadPage(f.replace(/\.md$/, ''));
-    if (src.draft && !preview) continue;
+  for (const src of areaPages) {
+    const { slug } = src;
     const r = buildAreaPage(src, slug, ctx);
     outputs.push({ rel: r.outFile, content: r.html });
     if (!src.draft) areaUrls.push({ loc: siteUrl + r.urlPath, lastmod: r.updated });

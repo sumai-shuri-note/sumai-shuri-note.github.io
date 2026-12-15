@@ -103,6 +103,61 @@ test('記事が5本以上ある', () => {
   }
 });
 
+test('トップの記事検索は指定順に並び、全記事と公開中の地域案内を静的にリンクする', () => {
+  const home = read(path.join(DIST, 'index.html'));
+  const sections = ['find-keyword', 'find-topic', 'find-purpose', 'sec-articles'];
+  const offsets = sections.map((id) => home.indexOf(`<section id="${id}"`));
+  assert.ok(offsets.every((offset, index) => offset > (offsets[index - 1] ?? -1)));
+  for (const slug of articles.map((article) => article.slug)) {
+    assert.ok(home.includes(`href="${config.siteUrl}articles/${slug}/"`));
+  }
+  const regionCount = [...read(path.join(DIST, 'sitemap.xml')).matchAll(/<loc>[^<]+\/area\//g)].length;
+  assert.equal(articles.length, 26);
+  assert.equal(regionCount, 12);
+  assert.equal((home.match(/<li class="discovery-card"/g) || []).length, 38);
+  assert.match(home, /<noscript>.*href="#sec-articles"/);
+  assert.doesNotMatch(home, /class="pr-banner"|data-ev="affiliate_click"/);
+  assert.ok(fs.statSync(path.join(DIST, 'assets/article-discovery.css')).size < 4096);
+  assert.ok(fs.statSync(path.join(DIST, 'assets/article-discovery.js')).size < 5120);
+});
+
+test('記事検索は全角数字・カナ・表記ゆれとキーワードのAND絞り込みに対応する', async () => {
+  const { normalizeSearch, matchesResult } = await import('./src/assets/article-discovery.js');
+  const result = {
+    topics: ['heater'], purposes: ['urgent', 'area'],
+    text: normalizeSearch('給湯器 エラー 111・121 お湯が出ない 賃貸 連絡先'),
+  };
+  assert.ok(matchesResult(result, { topic: 'heater', purpose: 'area', query: 'エラー　１１１' }));
+  assert.ok(matchesResult(result, { query: 'お湯出ない' }));
+  assert.ok(!matchesResult(result, { query: '111 999' }));
+  assert.ok(!matchesResult(result, { topic: 'window', query: '111' }));
+  assert.ok(!matchesResult(result, { purpose: 'cost', query: '111' }));
+  assert.equal(normalizeSearch('ネズミ・ヒビ割れ、詰まり、費用相場'), 'ねずみ ひび つまり 費用');
+});
+
+test('冬の新規3記事が固有のカードと症状・目的・表記ゆれで検索できる', async () => {
+  const { normalizeSearch, matchesResult } = await import('./src/assets/article-discovery.js');
+  const home = read(path.join(DIST, 'index.html'));
+  const cards = [...home.matchAll(/<li class="discovery-card" data-result data-topic="([^"]+)" data-purpose="([^"]+)" data-search="([^"]+)">([\s\S]*?)<\/ul><\/li>/g)];
+  const checks = [
+    ['gaiju-shinnyuguchi-fuyu-tenken', 'pest', 'cost', '換気口　ねずみ 封鎖', '費用・相場', '侵入口点検'],
+    ['mado-hibi-renraku-memo', 'window', 'urgent', 'ヒビ割れ 管理会社 写真', '初動・分け方', '連絡用メモ'],
+    ['kyutouki-fuyu-soudan-checklist', 'heater', 'urgent', '給湯器 チェックリスト 型番', '初動・分け方', '相談前チェック'],
+  ];
+  for (const [slug, topic, purpose, query, badge, tag] of checks) {
+    const card = cards.find(([, , , , body]) => body.includes(`articles/${slug}/"`));
+    assert.ok(card, slug);
+    const [, topics, purposes, terms, body] = card;
+    assert.ok(matchesResult({
+      topics: topics.split(' '), purposes: purposes.split(' '), text: normalizeSearch(terms),
+    }, { topic, purpose, query }), slug);
+    assert.ok(body.includes(`class="discovery-badge">${badge}<`), slug);
+    assert.ok(body.includes(`<li>${tag}</li>`), slug);
+    const summary = body.match(/<p>([^<]+)<\/p>/)[1];
+    assert.ok([...summary].length >= 25 && [...summary].length <= 40, slug);
+  }
+});
+
 // ---------- 2. 全ページ共通 ----------
 
 test('広告掲載時のみページ冒頭に広告表記があり、全HTMLに著者欄・最終更新日・canonical・viewport がある', () => {
