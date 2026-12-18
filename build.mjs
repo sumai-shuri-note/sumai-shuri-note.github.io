@@ -675,7 +675,10 @@ export function renderArticleBody(article, links, config, siteUrl, extra = {}) {
   }
   if (article.cluster !== TERMITE_CLUSTER) out += `<p class="price-note">${escapeHtml(config.priceNote)}</p>`;
   out += renderFaq(article.faq);
-  out += outside;
+  const hasRegionalCallsToAction = ['kyutouki-oyu-denai', 'gaiju-kujo-hiyou-souba'].includes(article.slug);
+  out += hasRegionalCallsToAction
+    ? `<div id="regional-requests">${outside || '<p>掲載中の相談先はありません。メーカーや施工業者、または地域の窓口へご相談ください。</p>'}</div>`
+    : outside;
   if (article.cluster !== TERMITE_CLUSTER) out += renderTrust(config);
   return renderPlaceholders(out, links, config, siteUrl, { pagePath: article.urlPath, articleId: article.slug, hasCompare: outside.includes('id="compare"'), isPest: String(article.cluster).includes('害獣') });
 }
