@@ -675,7 +675,10 @@ export function renderArticleBody(article, links, config, siteUrl, extra = {}) {
   }
   if (article.cluster !== TERMITE_CLUSTER) out += `<p class="price-note">${escapeHtml(config.priceNote)}</p>`;
   out += renderFaq(article.faq);
-  const hasRegionalCallsToAction = ['kyutouki-oyu-denai', 'gaiju-kujo-hiyou-souba'].includes(article.slug);
+  const hasRegionalCallsToAction = [
+    'kyutouki-oyu-denai', 'gaiju-kujo-hiyou-souba',
+    'kyutouki-error-111-121-soudan', 'gaiju-shinnyuguchi-fuyu-tenken',
+  ].includes(article.slug);
   out += hasRegionalCallsToAction
     ? `<div id="regional-requests">${outside || '<p>掲載中の相談先はありません。メーカーや施工業者、または地域の窓口へご相談ください。</p>'}</div>`
     : outside;
