@@ -678,6 +678,7 @@ export function renderArticleBody(article, links, config, siteUrl, extra = {}) {
   const hasRegionalCallsToAction = [
     'kyutouki-oyu-denai', 'gaiju-kujo-hiyou-souba',
     'kyutouki-error-111-121-soudan', 'gaiju-shinnyuguchi-fuyu-tenken',
+    'kyutouki-fuyu-soudan-checklist', 'daidokoro-nezumi-kujo-soudan',
   ].includes(article.slug);
   out += hasRegionalCallsToAction
     ? `<div id="regional-requests">${outside || '<p>掲載中の相談先はありません。メーカーや施工業者、または地域の窓口へご相談ください。</p>'}</div>`
